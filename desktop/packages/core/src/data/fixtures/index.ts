@@ -17,6 +17,10 @@ import {
   assertKind,
   assertRating,
   KIND_MANUAL_PAUSE,
+  normaliseColor,
+  normaliseNote,
+  normaliseSource,
+  normaliseSourceName,
   normaliseSubjectName,
   KIND_SELF_REPORTED,
   pauseSpanSeconds,
@@ -110,14 +114,17 @@ export class FixtureSubjectRepository implements SubjectRepository {
     sourceName?: string | null;
   }): Promise<string> {
     const name = normaliseSubjectName(a.name);
+    const color = normaliseColor(a.color);
+    const source = normaliseSource(a.source);
+    const sourceName = normaliseSourceName(a.sourceName);
     const id = newId();
     const ts = secs(this.now());
     this.store.subjects.push({
       id,
       name,
-      color: a.color ?? null,
-      source: a.source ?? 'self',
-      sourceName: a.sourceName ?? null,
+      color,
+      source,
+      sourceName,
       archived: false,
       createdAtS: ts,
       updatedAtS: ts,
@@ -130,12 +137,19 @@ export class FixtureSubjectRepository implements SubjectRepository {
     id: string,
     a: { name: string; color: string | null; source: string; sourceName: string | null },
   ): Promise<void> {
+    // Validated BEFORE the row is looked up, so an unknown id and a bad value
+    // are refused the same way in both bindings — SQL's UPDATE evaluates its
+    // bindings regardless of whether the WHERE matches.
+    const name = normaliseSubjectName(a.name);
+    const color = normaliseColor(a.color);
+    const source = normaliseSource(a.source);
+    const sourceName = normaliseSourceName(a.sourceName);
     const s = this.store.subjects.find((r) => r.id === id);
     if (s === undefined) return;
-    s.name = normaliseSubjectName(a.name);
-    s.color = a.color;
-    s.source = a.source;
-    s.sourceName = a.sourceName;
+    s.name = name;
+    s.color = color;
+    s.source = source;
+    s.sourceName = sourceName;
     s.updatedAtS = secs(this.now());
   }
 
@@ -349,7 +363,7 @@ export class FixtureSurveyRepository implements SurveyRepository {
     assertFocusRating(a.focusRating);
     assertRating('comprehensionRating', a.comprehensionRating ?? null);
     assertRating('difficultyRating', a.difficultyRating ?? null);
-    const trimmed = a.note?.trim() ?? '';
+    const note = normaliseNote(a.note);
 
     const session = this.store.sessions.find((s) => s.id === a.sessionId);
     if (
@@ -381,7 +395,7 @@ export class FixtureSurveyRepository implements SurveyRepository {
       focusRating: a.focusRating,
       comprehensionRating: a.comprehensionRating ?? null,
       difficultyRating: a.difficultyRating ?? null,
-      note: trimmed === '' ? null : trimmed,
+      note,
       deletedAtS: null,
     });
   }

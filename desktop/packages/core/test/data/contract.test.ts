@@ -456,4 +456,95 @@ describe.each([
     expect((await r.subjects.list()).map((x) => x.name)).toContain('Chemistry');
     await r.subjects.create({ name: 'A'.repeat(200) });
   });
+
+  test('a subject source outside the closed set is refused', async () => {
+    // The `kind` lesson, applied to the second constrained field: a field that
+    // exists to constrain MEANING gets enumerated, not shape-checked. A regex
+    // would accept whatever a future dropdown happened to send, and `source`
+    // has no CHECK in schema v1 — these strings ARE the contract.
+    //
+    // Fails if `source` is accepted as any string.
+    for (const bad of ['whatever', 'SELF', '', 'self ', 42, {}]) {
+      await expect(
+        r.subjects.create({ name: 'Physics', source: bad as string }),
+        `source ${JSON.stringify(bad)} must be refused`,
+      ).rejects.toThrow(ValidationError);
+    }
+    for (const good of ['self', 'school', 'university', 'course']) {
+      await expect(r.subjects.create({ name: 'Physics', source: good })).resolves.toBeTypeOf(
+        'string',
+      );
+    }
+  });
+
+  test('a colour that is not #RRGGBB is refused, and is normalised to upper case', async () => {
+    // The view parses this to paint the marker swatch, so a malformed value
+    // renders as a transparent or black square — indistinguishable from "no
+    // colour chosen". Fails if colour is stored unvalidated.
+    for (const bad of ['red', '#FFF', '#12345', '#GGGGGG', 'EC3013', 42]) {
+      await expect(
+        r.subjects.create({ name: 'Physics', color: bad as string }),
+        `color ${JSON.stringify(bad)} must be refused`,
+      ).rejects.toThrow(ValidationError);
+    }
+    const id = await r.subjects.create({ name: 'Chemistry', color: '#ec3013' });
+    expect((await r.subjects.list()).find((s) => s.id === id)?.color).toBe('#EC3013');
+
+    // Null is the legitimate "no colour", and must survive as null rather than
+    // becoming the string "null".
+    const plain = await r.subjects.create({ name: 'Biology', color: null });
+    expect((await r.subjects.list()).find((s) => s.id === plain)?.color).toBeNull();
+  });
+
+  test('an oversized source name is refused, and an empty one becomes null', async () => {
+    // Bounded free text, same reasoning as the subject name: it crosses IPC
+    // from a field the user types into.
+    await expect(
+      r.subjects.create({ name: 'Physics', sourceName: 'x'.repeat(201) }),
+    ).rejects.toThrow(ValidationError);
+
+    const id = await r.subjects.create({ name: 'Chemistry', sourceName: '   ' });
+    // Null, not '': the card renders the source line only when there is one,
+    // and an empty string would print a bare separator.
+    expect((await r.subjects.list()).find((s) => s.id === id)?.sourceName).toBeNull();
+
+    const named = await r.subjects.create({ name: 'Biology', sourceName: '  Udemy  ' });
+    expect((await r.subjects.list()).find((s) => s.id === named)?.sourceName).toBe('Udemy');
+  });
+
+  test('update validates every field, not just the name', async () => {
+    // `update` previously normalised only the name, so the validation a subject
+    // passed on creation could be undone by editing it. Fails if the three new
+    // normalisers are applied in `create` alone.
+    await expect(
+      r.subjects.update(subjectId, {
+        name: 'Physics',
+        color: 'red',
+        source: 'self',
+        sourceName: null,
+      }),
+    ).rejects.toThrow(ValidationError);
+    await expect(
+      r.subjects.update(subjectId, {
+        name: 'Physics',
+        color: null,
+        source: 'nonsense',
+        sourceName: null,
+      }),
+    ).rejects.toThrow(ValidationError);
+    // And the row is untouched by either refusal.
+    expect((await r.subjects.list()).find((s) => s.id === subjectId)?.name).toBe('Physics');
+  });
+
+  test('an oversized survey note is refused, and an empty one becomes null', async () => {
+    const s = await startSession();
+    await endNormally(s);
+    await expect(
+      r.surveys.save({ sessionId: s.id, focusRating: 4, note: 'x'.repeat(2001) }),
+    ).rejects.toThrow(ValidationError);
+    expect((await r.sessions.loadSessionDetail(s.id)).hasSurvey).toBe(false);
+
+    await r.surveys.save({ sessionId: s.id, focusRating: 4, note: '   ' });
+    expect((await r.sessions.loadSessionDetail(s.id)).note).toBeNull();
+  });
 });

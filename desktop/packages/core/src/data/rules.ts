@@ -106,6 +106,81 @@ export function normaliseSubjectName(name: unknown): string {
 }
 
 /**
+ * The CLOSED set of subject sources (the Flutter `subjectSources` list, and
+ * data-model.md §3.2).
+ *
+ * A set rather than a shape check, for the same reason `kind` is one: a field
+ * that exists to constrain MEANING must enumerate its values or it is a
+ * validator in name only. `source` has no CHECK in schema v1, so these strings
+ * ARE the contract — and a regex would accept whatever a future dropdown
+ * happened to send.
+ */
+export const SUBJECT_SOURCES: ReadonlySet<string> = new Set([
+  'self',
+  'school',
+  'university',
+  'course',
+]);
+
+export function normaliseSource(value: unknown): string {
+  if (value === undefined || value === null) return 'self';
+  if (typeof value !== 'string' || !SUBJECT_SOURCES.has(value)) {
+    throw new ValidationError(
+      `source must be one of ${[...SUBJECT_SOURCES].join(', ')}, got ${JSON.stringify(value)}`,
+    );
+  }
+  return value;
+}
+
+/** The design's marker swatches are all #RRGGBB; anything else is a bug upstream. */
+const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
+
+export function normaliseColor(value: unknown): string | null {
+  if (value === undefined || value === null || value === '') return null;
+  if (typeof value !== 'string' || !HEX_COLOR.test(value)) {
+    throw new ValidationError(
+      `color must be #RRGGBB or null, got ${JSON.stringify(value)}. The view parses this ` +
+        `to paint the subject marker, so a malformed value is indistinguishable from none.`,
+    );
+  }
+  // One canonical case, so two spellings of the same colour cannot look like
+  // two different colours to any later comparison.
+  return value.toUpperCase();
+}
+
+const MAX_SOURCE_NAME = 200;
+const MAX_NOTE = 2000;
+
+/**
+ * Bounded free text, same reasoning as `normaliseSubjectName`: it crosses IPC
+ * from a field the user types into, and the boundary coerces with `String(...)`
+ * unless something here refuses first.
+ *
+ * Empty becomes `null`, never `''` — the views render these fields only when
+ * present, and an empty string would print a bare separator.
+ */
+function bounded(label: string, max: number, value: unknown): string | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'string') {
+    throw new ValidationError(`${label} must be text, got ${typeof value}`);
+  }
+  const trimmed = value.trim();
+  if (trimmed === '') return null;
+  if (trimmed.length > max) {
+    throw new ValidationError(
+      `${label} must be at most ${String(max)} characters, got ${String(trimmed.length)}`,
+    );
+  }
+  return trimmed;
+}
+
+export const normaliseSourceName = (value: unknown): string | null =>
+  bounded('a source name', MAX_SOURCE_NAME, value);
+
+export const normaliseNote = (value: unknown): string | null =>
+  bounded('a survey note', MAX_NOTE, value);
+
+/**
  * Both normal endings. Only `'crashed'` is refused: a crashed session's
  * duration is a lower-bound estimate, so letting one carry a rating would drag
  * a legitimately good day below Phase 5's 3.0 threshold (data-model.md §5.1).

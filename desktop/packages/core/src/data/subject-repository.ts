@@ -2,7 +2,12 @@ import type { Database } from '../db/connection.js';
 import { localUserId, newId } from '../ids.js';
 import { fromEpochSeconds, toEpochSeconds } from '../time.js';
 import type { SubjectRepository, SubjectRow } from './ports.js';
-import { normaliseSubjectName } from './rules.js';
+import {
+  normaliseColor,
+  normaliseSource,
+  normaliseSourceName,
+  normaliseSubjectName,
+} from './rules.js';
 import { withTranslatedErrors } from '../db/sqlite-errors.js';
 
 interface RawSubject {
@@ -43,26 +48,22 @@ export class SqliteSubjectRepository implements SubjectRepository {
     source?: string;
     sourceName?: string | null;
   }): Promise<string> {
+    // Every field, not just the name. Validated BEFORE the id is minted, so a
+    // refusal costs nothing and leaves no gap in the id sequence.
     const name = normaliseSubjectName(a.name);
+    const color = normaliseColor(a.color);
+    const source = normaliseSource(a.source);
+    const sourceName = normaliseSourceName(a.sourceName);
     const id = newId();
     const ts = toEpochSeconds(this.now());
     withTranslatedErrors(() =>
       this.db
-      .prepare(
-        `INSERT INTO subjects
+        .prepare(
+          `INSERT INTO subjects
            (id, user_id, name, color, source, source_name, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
-        id,
-        localUserId,
-        name,
-        a.color ?? null,
-        a.source ?? 'self',
-        a.sourceName ?? null,
-        ts,
-        ts,
-      ),
+        )
+        .run(id, localUserId, name, color, source, sourceName, ts, ts),
     );
     return id;
   }
@@ -71,20 +72,21 @@ export class SqliteSubjectRepository implements SubjectRepository {
     id: string,
     a: { name: string; color: string | null; source: string; sourceName: string | null },
   ): Promise<void> {
+    // All four, not just the name. Normalising only the name here meant the
+    // validation a subject passed on creation could be undone by editing it.
+    // Every value is computed before the statement runs, so a refusal cannot
+    // leave a half-written row.
+    const name = normaliseSubjectName(a.name);
+    const color = normaliseColor(a.color);
+    const source = normaliseSource(a.source);
+    const sourceName = normaliseSourceName(a.sourceName);
     this.db
       .prepare(
         `UPDATE subjects
             SET name = ?, color = ?, source = ?, source_name = ?, updated_at = ?
           WHERE id = ?`,
       )
-      .run(
-        normaliseSubjectName(a.name),
-        a.color,
-        a.source,
-        a.sourceName,
-        toEpochSeconds(this.now()),
-        id,
-      );
+      .run(name, color, source, sourceName, toEpochSeconds(this.now()), id);
     return;
   }
 

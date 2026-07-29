@@ -4,7 +4,12 @@ import { newId } from '../ids.js';
 import { withTranslatedErrors } from '../db/sqlite-errors.js';
 import { toEpochSeconds } from '../time.js';
 import type { SurveyRepository } from './ports.js';
-import { assertFocusRating, assertRating, SURVEYABLE_END_REASONS } from './rules.js';
+import {
+  assertFocusRating,
+  assertRating,
+  normaliseNote,
+  SURVEYABLE_END_REASONS,
+} from './rules.js';
 
 /**
  * Writes the post-session survey — the app's core signal (data-model.md §3.5)
@@ -41,7 +46,9 @@ export class SqliteSurveyRepository implements SurveyRepository {
     assertFocusRating(a.focusRating);
     assertRating('comprehensionRating', a.comprehensionRating ?? null);
     assertRating('difficultyRating', a.difficultyRating ?? null);
-    const trimmed = a.note?.trim() ?? '';
+    // Bounded, not merely trimmed: the note is free text crossing IPC, and
+    // the boundary coerces with String(...) unless something refuses first.
+    const note = normaliseNote(a.note);
 
     this.db.transaction(() => {
       // Read INSIDE the transaction so this cannot race recoverCrashedSessions:
@@ -96,7 +103,7 @@ export class SqliteSurveyRepository implements SurveyRepository {
             a.focusRating,
             a.comprehensionRating ?? null,
             a.difficultyRating ?? null,
-            trimmed === '' ? null : trimmed,
+            note,
             ts,
             ts,
           ),

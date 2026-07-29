@@ -59,4 +59,13 @@ export {
 } from './data/fixtures/index.js';
 
 /** The invariants both bindings share — one copy, deliberately. */
-export { KINDS, SURVEYABLE_END_REASONS } from './data/rules.js';
+export {
+  KINDS,
+  SUBJECT_SOURCES,
+  SURVEYABLE_END_REASONS,
+  normaliseColor,
+  normaliseNote,
+  normaliseSource,
+  normaliseSourceName,
+  normaliseSubjectName,
+} from './data/rules.js';
