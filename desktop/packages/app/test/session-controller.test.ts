@@ -207,3 +207,34 @@ test('a self report is attached to the running session', async () => {
   await ctl.logSelfReport();
   expect(await repos.interruptions.countSelfReports(s.id)).toBe(2);
 });
+
+test('logSelfReport returns the session count, and 0 with no session', async () => {
+  // The return value is what makes a silently-recording-nothing handler
+  // impossible to miss: the P31B smoke proved that replacing this method with
+  // `() => Promise.resolve()` left every unit test, both smokes, typecheck and
+  // lint green.
+  //
+  // Fails if the method returns void, a constant, or a locally-kept tally
+  // rather than the count read back from the store.
+  expect(await ctl.logSelfReport(), 'nothing to be distracted from').toBe(0);
+
+  await ctl.start(subjectId);
+  expect(await ctl.logSelfReport()).toBe(1);
+  expect(await ctl.logSelfReport()).toBe(2);
+
+  await ctl.end();
+  // Ending is terminal, so a later report has no session to attach to and must
+  // not invent one.
+  expect(await ctl.logSelfReport()).toBe(0);
+});
+
+test('the count is read from the store, not from a counter this class keeps', async () => {
+  // A tally held in the controller would survive a failed write and report a
+  // distraction that was never recorded — the exact shape of the defect the
+  // return value exists to prevent. Writing a row behind the controller's back
+  // must move the number it reports.
+  const s = await ctl.start(subjectId);
+  await ctl.logSelfReport();
+  await repos.interruptions.logSelfReport({ sessionId: s.id, occurredAt: new Date() });
+  expect(await ctl.logSelfReport()).toBe(3);
+});

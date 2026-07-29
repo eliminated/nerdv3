@@ -29,6 +29,22 @@ export interface SubjectRow {
   createdAt: Date;
 }
 
+/**
+ * Every editable field of a subject.
+ *
+ * Named here rather than in `ui` on purpose: this is the shape that crosses the
+ * IPC boundary, so the preload's argument type has to come from the DATA layer.
+ * A preload importing its types from the presentation package would invert the
+ * dependency the layering exists to enforce — and `ui` is not on the preload's
+ * bundle path at all.
+ */
+export interface SubjectFields {
+  name: string;
+  color: string | null;
+  source: string;
+  sourceName: string | null;
+}
+
 export interface SubjectRepository {
   create(a: {
     name: string;
@@ -38,10 +54,7 @@ export interface SubjectRepository {
   }): Promise<string>;
 
   /** Writes every editable field; `null` clears colour / source name. */
-  update(
-    id: string,
-    a: { name: string; color: string | null; source: string; sourceName: string | null },
-  ): Promise<void>;
+  update(id: string, a: SubjectFields): Promise<void>;
 
   setArchived(id: string, archived: boolean): Promise<void>;
 

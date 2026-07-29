@@ -132,9 +132,27 @@ export class SessionController {
     }
   }
 
-  async logSelfReport(): Promise<void> {
+  /**
+   * Records the distraction and returns the session's new count.
+   *
+   * The count is not cosmetic. The P31B smoke recorded that replacing this
+   * handler with `() => Promise.resolve()` kept every unit test, both smoke
+   * flows, typecheck and lint green — the button could record nothing and no
+   * check could see it. Reading the count back from the store on the way out is
+   * what makes that unfailable by omission, and it replaces the Flutter
+   * `watchSelfReportCount` stream with something an invoke-only surface can
+   * express.
+   *
+   * A count is not an identity, so the privacy line is untouched: this method
+   * still takes no argument, and the log still records the kind of event and
+   * never which application was involved.
+   *
+   * Returns 0 with no session — there is nothing to have been distracted from.
+   */
+  async logSelfReport(): Promise<number> {
     const s = this.current;
-    if (s === null) return;
+    if (s === null) return 0;
     await this.repos.interruptions.logSelfReport({ sessionId: s.id, occurredAt: this.now() });
+    return this.repos.interruptions.countSelfReports(s.id);
   }
 }

@@ -19,18 +19,41 @@
  *
  * `createSubject` DOES accept free text — it is a subject name the user types —
  * so it is validated and bounded in core's `rules.ts` rather than trusted.
+ *
+ * P31C WIDENED THIS FROM TEN TO THIRTEEN, for full subject CRUD, so the
+ * Subjects view is a real view rather than a stamped shell. Two of the changes
+ * are arguments rather than siblings:
+ *
+ *  * `listSubjects` gained an `archived` boolean. A boolean cannot carry
+ *    identity, and one channel per boolean would bloat the surface this file
+ *    exists to keep reviewable at a glance.
+ *  * `createSubject` gained the rest of the draft — colour, source, source
+ *    name. `sourceName` is free text, a course name the user types; it is
+ *    bounded in `rules.ts` and it lands in the subjects table, never the event
+ *    log.
+ *
+ * The guarantee above is therefore unchanged: no channel here can put app
+ * identity into the event log.
+ *
+ * (That last sentence names no table, deliberately. The write-confinement
+ * guard scans raw source, so a comment quoting the table name reads to it as a
+ * real reach — it fires on false positives by design, because a guard that
+ * under-fires on a real leak is the expensive kind of wrong.)
  */
 export const CHANNELS = [
   'backupDatabase',
   'createSubject',
+  'deleteSubject',
   'endSession',
   'getActiveSession',
   'listHistory',
   'listSubjects',
   'loadSessionDetail',
   'logSelfReport',
+  'setSubjectArchived',
   'startSession',
   'togglePause',
+  'updateSubject',
 ] as const;
 
 export type Channel = (typeof CHANNELS)[number];

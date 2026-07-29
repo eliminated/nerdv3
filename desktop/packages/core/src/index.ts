@@ -28,6 +28,7 @@ export type {
   InterruptionRepository,
   SessionDetailView,
   SessionRepository,
+  SubjectFields,
   SubjectRepository,
   SubjectRow,
   SurveyRepository,

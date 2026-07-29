@@ -2,6 +2,7 @@ import type {
   ActiveSessionSnapshot,
   HistoryEntry,
   SessionDetailView,
+  SubjectFields,
   SubjectRow,
 } from '@nerdyapp/core';
 
@@ -40,16 +41,25 @@ export function createApi(invoke: Invoke) {
     /** Opens a save dialog; resolves to the chosen path, or null if cancelled. */
     backupDatabase: (): Promise<string | null> => call('backupDatabase'),
 
-    listSubjects: (): Promise<SubjectRow[]> => call('listSubjects'),
-    createSubject: (name: string): Promise<string> => call('createSubject', name),
+    listSubjects: (archived = false): Promise<SubjectRow[]> => call('listSubjects', archived),
+    createSubject: (draft: SubjectFields): Promise<string> => call('createSubject', draft),
+    updateSubject: (id: string, draft: SubjectFields): Promise<void> =>
+      call('updateSubject', id, draft),
+    setSubjectArchived: (id: string, archived: boolean): Promise<void> =>
+      call('setSubjectArchived', id, archived),
+    /** Soft delete: history keeps the name (data-model.md §2). */
+    deleteSubject: (id: string): Promise<void> => call('deleteSubject', id),
 
     getActiveSession: (): Promise<ActiveSessionSnapshot | null> => call('getActiveSession'),
     startSession: (subjectId: string, mode?: 'plain' | 'focused'): Promise<ActiveSessionSnapshot> =>
       call('startSession', subjectId, mode ?? 'plain'),
     togglePause: (): Promise<ActiveSessionSnapshot | null> => call('togglePause'),
     endSession: (): Promise<void> => call('endSession'),
-    /** No argument, deliberately: THAT a distraction happened, never by what. */
-    logSelfReport: (): Promise<void> => call('logSelfReport'),
+    /**
+     * No argument, deliberately: THAT a distraction happened, never by what.
+     * Returns the session's new count — a number is not an identity.
+     */
+    logSelfReport: (): Promise<number> => call('logSelfReport'),
 
     listHistory: (): Promise<HistoryEntry[]> => call('listHistory'),
     loadSessionDetail: (sessionId: string): Promise<SessionDetailView> =>

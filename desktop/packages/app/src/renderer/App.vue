@@ -84,7 +84,9 @@ const createSubject = (): Promise<void> =>
   guard(async () => {
     const name = newSubjectName.value.trim();
     if (name === '') return;
-    await window.nerdy.createSubject(name);
+    // Kept compiling against the widened surface until this file retires with
+    // the shell (P31C task 13). The other three fields are the dialog's job.
+    await window.nerdy.createSubject({ name, color: null, source: 'self', sourceName: null });
     newSubjectName.value = '';
     await refresh();
   });
@@ -105,7 +107,10 @@ const end = (): Promise<void> =>
     await refresh();
   });
 
-const selfReport = (): Promise<void> => guard(() => window.nerdy.logSelfReport());
+const selfReport = (): Promise<void> =>
+  guard(async () => {
+    await window.nerdy.logSelfReport();
+  });
 
 const backupStatus = ref<string | null>(null);
 const backup = (): Promise<void> =>

@@ -23,14 +23,35 @@ test('the allowlist is exactly the operations this build supports', () => {
   expect([...CHANNELS]).toEqual([
     'backupDatabase',
     'createSubject',
+    'deleteSubject',
     'endSession',
     'getActiveSession',
     'listHistory',
     'listSubjects',
     'loadSessionDetail',
     'logSelfReport',
+    'setSubjectArchived',
     'startSession',
     'togglePause',
+    'updateSubject',
+  ]);
+});
+
+test('the subject channels cannot reach the interruption log', () => {
+  // P31C widened this surface for full subject CRUD, and three of the new
+  // channels carry FREE TEXT — a course name the user types. That is fine, and
+  // it is worth stating why: the privacy line is about the `interruptions`
+  // table, and a subject draft reaches `subjects`. It is bounded in core's
+  // rules.ts rather than trusted, for the same reason the subject name is.
+  //
+  // Fails if a channel named for an event kind is ever added.
+  expect(CHANNELS).not.toContain('logSessionEvent');
+  expect(CHANNELS).not.toContain('logInterruption');
+  expect(CHANNELS.filter((c) => c.toLowerCase().includes('kind'))).toEqual([]);
+  expect(CHANNELS.filter((c) => c.toLowerCase().includes('detail'))).toEqual([
+    // The read projection for the Stats expansion — it returns rows, and takes
+    // only a session id.
+    'loadSessionDetail',
   ]);
 });
 
@@ -69,7 +90,9 @@ test('no channel name accepts a free-text field that could carry app identity', 
   // Cast the FUNCTION, not the argument: the signature already takes none, and
   // the point is to prove that even a caller who forces one through cannot get
   // it forwarded.
-  const forced: (...a: unknown[]) => Promise<void> = api.logSelfReport;
+  // Returns the new count since P31C — a number, not an identity — so the type
+  // moved. What is asserted is unchanged: nothing rides along on the way OUT.
+  const forced: (...a: unknown[]) => Promise<number> = api.logSelfReport;
   await forced('app_switch_chrome');
   expect(seen[0], 'nothing may ride along with a self report').toEqual(['nerdy:logSelfReport']);
   expect(CHANNELS).not.toContain('logSessionEvent');

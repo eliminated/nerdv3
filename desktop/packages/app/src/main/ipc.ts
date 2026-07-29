@@ -1,4 +1,9 @@
-import { DomainStateError, type Repositories } from '@nerdyapp/core';
+import {
+  DomainStateError,
+  ValidationError,
+  type Repositories,
+  type SubjectFields,
+} from '@nerdyapp/core';
 
 import { channelName, type Channel, type IpcResult } from '../shared/ipc.js';
 import type { SessionController } from './session-controller.js';
@@ -40,12 +45,47 @@ async function settle<T>(work: () => Promise<T>): Promise<IpcResult<T>> {
   }
 }
 
+/**
+ * The IPC boundary sees `unknown` and must not trust its shape.
+ *
+ * This establishes only that an OBJECT arrived; every field is validated
+ * downstream by core's `rules.ts`, in both bindings, which is where the
+ * vocabulary lives and where it can be reviewed in one place. Splitting the
+ * checking across both layers is how two vocabularies start.
+ *
+ * The cast is safe precisely because nothing here believes it: `create` and
+ * `update` run all four normalisers before touching the database, so a field
+ * that is not a string, or is 50 MB long, or is a colour like "red", is a
+ * `ValidationError` and not a row.
+ */
+function asSubjectFields(value: unknown): SubjectFields {
+  if (typeof value !== 'object' || value === null) {
+    throw new ValidationError(`a subject draft must be an object, got ${typeof value}`);
+  }
+  const d = value as Record<string, unknown>;
+  return {
+    name: d['name'] as string,
+    color: (d['color'] ?? null) as string | null,
+    source: (d['source'] ?? 'self') as string,
+    sourceName: (d['sourceName'] ?? null) as string | null,
+  };
+}
+
 export function registerIpc(reg: IpcRegistrar): void {
   const { repositories: repos, controller } = reg;
 
   const handlers: Record<Channel, (...args: unknown[]) => Promise<unknown>> = {
-    listSubjects: () => repos.subjects.list(),
-    createSubject: (name) => repos.subjects.create({ name: String(name) }),
+    // `=== true` rather than a cast: anything else the renderer could send —
+    // undefined, a string, an object — means the ACTIVE list, which is the
+    // safe default. A truthy coercion would make `listSubjects('false')` return
+    // the archived set.
+    listSubjects: (archived) => repos.subjects.list({ archived: archived === true }),
+    createSubject: (draft) => repos.subjects.create(asSubjectFields(draft)),
+    updateSubject: (id, draft) => repos.subjects.update(String(id), asSubjectFields(draft)),
+    setSubjectArchived: (id, archived) =>
+      repos.subjects.setArchived(String(id), archived === true),
+    // Soft delete — the subject leaves the lists and history keeps its name.
+    deleteSubject: (id) => repos.subjects.remove(String(id)),
 
     getActiveSession: () => Promise.resolve(controller.snapshot()),
     startSession: (subjectId, mode) =>
