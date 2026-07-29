@@ -71,16 +71,30 @@ test('no component sets a non-zero border-radius', () => {
 });
 
 test('no component hard-codes a colour', () => {
-  // Every colour comes from a --na-* token, so the design language lives in one
-  // file. modernist.css is the one place allowed to name a colour; the example
-  // data module is allowed too, because the marker palette IS a list of colours
-  // and the design bundle's sample values include them.
+  // Every colour comes from a --na-* token or from the palette module, so the
+  // design language lives in one layer. `src/theme/` is the only place allowed
+  // to name a colour — and that scope is what this guard is FOR: it fired on a
+  // dialog holding the marker palette inline, which is how the palette ended up
+  // in theme/palette.ts where it belongs.
   //
   // Fails when a view writes `color: #EC3013` instead of `var(--na-accent)`.
   const offenders = styles
-    .filter((p) => !p.endsWith('modernist.css'))
-    .filter((p) => !rel(p).startsWith('example/'))
+    .filter((p) => !rel(p).startsWith('theme/'))
     .filter((p) => /#[0-9a-fA-F]{3,8}\b/.test(readFileSync(p, 'utf8')))
+    .map(rel);
+  expect(offenders).toEqual([]);
+});
+
+test('the colour guard covers .ts as well as components', () => {
+  // The palette is a .ts module, and the guard's file list is (.vue | .css).
+  // Without this the palette could be copied into any other .ts file and the
+  // guard would not see it — the exemption would have quietly become a hole.
+  //
+  // Fails if a .ts file outside theme/ names a colour.
+  const offenders = sources
+    .filter((p) => p.endsWith('.ts'))
+    .filter((p) => !rel(p).startsWith('theme/'))
+    .filter((p) => /#[0-9a-fA-F]{6}\b/.test(readFileSync(p, 'utf8')))
     .map(rel);
   expect(offenders).toEqual([]);
 });
