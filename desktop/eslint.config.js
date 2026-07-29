@@ -90,6 +90,16 @@ export default tseslint.config(
     rules: { '@typescript-eslint/require-await': 'off' },
   },
   {
+    // The same reasoning, one layer out. `ui`'s `Gateway` is a Promise-returning
+    // port and `createResource` takes a `() => Promise<T>`; implementations and
+    // loaders whose bodies happen to be synchronous still need `async`, because
+    // that is what turns a refusal into a REJECTION instead of a synchronous
+    // throw out of a Promise-returning function — which neither `.catch()` nor
+    // `Promise.all` catches. That defect was found for real in P31A.
+    files: ['packages/ui/test/**/*.ts'],
+    rules: { '@typescript-eslint/require-await': 'off' },
+  },
+  {
     // Files outside every package tsconfig, so type-aware rules cannot run and
     // would CRASH rather than report: the config files themselves, and the
     // CommonJS Electron guard under scripts/.

@@ -17,3 +17,12 @@
 export { default as MockStamp } from './shell/MockStamp.vue';
 
 export type { Gateway, SubjectDraft, SurveyDraft } from './data/gateway.js';
+
+export {
+  createResource,
+  describeError,
+  type Invalidatable,
+  type Resource,
+  type ResourceState,
+} from './data/resource.js';
+export { createStore, provideStore, useStore, type Notice, type Store } from './data/store.js';
