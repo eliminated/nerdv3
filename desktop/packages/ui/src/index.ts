@@ -15,3 +15,5 @@
  */
 
 export { default as MockStamp } from './shell/MockStamp.vue';
+
+export type { Gateway, SubjectDraft, SurveyDraft } from './data/gateway.js';
