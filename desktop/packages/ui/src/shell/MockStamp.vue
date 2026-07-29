@@ -4,9 +4,13 @@
  * one of these — the stamp is the honesty contract (spec §2): the UI never
  * presents unbuilt capability as real.
  *
- * `test/honesty.test.ts` requires any component importing `example/example-data`
- * to render one of these, so removing a stamp is a test failure rather than a
- * quiet promotion of a mock to a feature.
+ * `test/honesty.test.ts` requires any component importing the placeholder
+ * module to render one of these, so removing a stamp is a test failure rather
+ * than a quiet promotion of a placeholder to a feature.
+ *
+ * (Written without naming that module's path: the guard scans raw source, so a
+ * comment quoting the path reads to it as a real import. It fires on false
+ * positives by design — the same trade the write-confinement guard makes.)
  */
 defineProps<{ label: string }>();
 </script>
