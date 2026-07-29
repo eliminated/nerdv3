@@ -1,0 +1,191 @@
+/*
+ * Modernist tokens — ported from app-flutter/lib/core/theme/modernist.dart,
+ * which is the executable reference, and from the design bundle's design system
+ * (spec §5.4).
+ *
+ * THIS IS THE ONLY FILE ALLOWED TO NAME A COLOUR. Every component reads a
+ * --na-* custom property, and test/theme.test.ts fails the build on a hex
+ * literal or a non-zero border-radius anywhere else in src/.
+ *
+ * Tokens are named by ROLE, not by opacity number, so no component ever writes
+ * an alpha of its own — the Dart original's `naFaint(.55)` calls were the one
+ * place the design language leaked into the views.
+ */
+
+@font-face {
+  font-family: 'Archivo';
+  src: url('./fonts/Archivo-Regular.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: block;
+}
+@font-face {
+  font-family: 'Archivo';
+  src: url('./fonts/Archivo-SemiBold.ttf') format('truetype');
+  font-weight: 600;
+  font-style: normal;
+  font-display: block;
+}
+@font-face {
+  font-family: 'Archivo';
+  src: url('./fonts/Archivo-ExtraBold.ttf') format('truetype');
+  font-weight: 800;
+  font-style: normal;
+  font-display: block;
+}
+
+:root {
+  --na-ground: #f3f2f2;
+  --na-ink: #201e1d;
+  --na-accent: #ec3013;
+  --na-accent-700: #9e2411;
+  --na-surface: #e9e7e6;
+
+  --na-rule: color-mix(in srgb, var(--na-ink) 18%, transparent);
+  --na-wash: color-mix(in srgb, var(--na-ink) 12%, transparent);
+  --na-faint: color-mix(in srgb, var(--na-ink) 55%, transparent);
+  --na-faint-soft: color-mix(in srgb, var(--na-ink) 40%, transparent);
+  --na-faint-strong: color-mix(in srgb, var(--na-ink) 75%, transparent);
+  --na-stamp: color-mix(in srgb, var(--na-ink) 78%, transparent);
+  --na-accent-wash: color-mix(in srgb, var(--na-accent) 10%, transparent);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  /* Zero radius is a design invariant, not a styling default (spec §5.4). */
+  border-radius: 0;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--na-ground);
+  color: var(--na-ink);
+  font-family: 'Archivo', system-ui, sans-serif;
+  font-size: 13px;
+  line-height: 1.45;
+  /* A fixed desktop canvas: the shell owns its own scroll regions, and a
+     rubber-band scroll here would detach the sidebar from the status bar. */
+  overflow: hidden;
+}
+
+/* ── Type ──────────────────────────────────────────────────────────────── */
+
+.na-kicker {
+  font-weight: 800;
+  font-size: 10px;
+  letter-spacing: 1.4px;
+  text-transform: uppercase;
+}
+
+.na-h1 {
+  font-weight: 800;
+  font-size: 34px;
+  line-height: 1.1;
+  margin: 0;
+}
+
+.na-h2 {
+  font-weight: 800;
+  font-size: 17px;
+  line-height: 1.1;
+  margin: 0;
+}
+
+.na-h3 {
+  font-weight: 800;
+  font-size: 13px;
+  line-height: 1.1;
+  margin: 0;
+}
+
+.na-faint {
+  color: var(--na-faint);
+}
+
+/* ── Rules ─────────────────────────────────────────────────────────────── */
+
+.na-rule-2 {
+  border: 0;
+  border-top: 2px solid var(--na-ink);
+  margin: 0;
+}
+
+.na-rule-1 {
+  border: 0;
+  border-top: 1px solid var(--na-rule);
+  margin: 0;
+}
+
+/* ── Controls ──────────────────────────────────────────────────────────── */
+
+/* Design rule: button labels sit flush left, never centred. */
+.na-btn {
+  display: inline-block;
+  font: inherit;
+  font-weight: 600;
+  font-size: 13.5px;
+  text-align: left;
+  padding: 7px 14px;
+  border: 1.5px solid var(--na-ink);
+  background: transparent;
+  color: var(--na-ink);
+  cursor: pointer;
+}
+
+.na-btn--primary {
+  background: var(--na-accent);
+  border-color: var(--na-accent);
+  color: var(--na-ground);
+}
+
+.na-btn--ghost {
+  border-color: transparent;
+  padding-inline: 4px;
+}
+
+.na-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.na-field {
+  font: inherit;
+  padding: 6px 9px;
+  border: 1px solid var(--na-rule);
+  background: var(--na-ground);
+  color: var(--na-ink);
+}
+
+.na-field:focus {
+  outline: none;
+  border: 2px solid var(--na-accent);
+}
+
+/* A solid ink chip on ground, used for PAUSED / PLANNED / FOCUS markers. */
+.na-chip {
+  display: inline-block;
+  padding: 2px 7px;
+  background: var(--na-ink);
+  color: var(--na-ground);
+  font-size: 9px;
+}
+
+.na-chip--accent {
+  background: var(--na-accent);
+}
+
+/* The design's square marker, used for subjects and for the brand mark. */
+.na-marker {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  flex: none;
+}

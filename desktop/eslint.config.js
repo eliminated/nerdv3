@@ -1,5 +1,6 @@
 import js from '@eslint/js';
 import tseslint from 'typescript-eslint';
+import vueParser from 'vue-eslint-parser';
 
 export default tseslint.config(
   // `out/` is electron-vite's build output — bundled JS that is not in any
@@ -21,6 +22,58 @@ export default tseslint.config(
       // mis-ordered promise. This rule is the cheap half of the fix.
       '@typescript-eslint/no-floating-promises': 'error',
       '@typescript-eslint/await-thenable': 'error',
+      // Redundant on TypeScript, and wrong: `no-undef` has no idea what `lib`
+      // a file compiles under, so it reports `window` in the renderer — which
+      // tsc/vue-tsc resolve from `lib: ["DOM"]` and would genuinely error on if
+      // it were undefined. typescript-eslint documents this as one to disable.
+      'no-undef': 'off',
+    },
+  },
+  {
+    // WITHOUT THIS BLOCK, .vue FILES ARE NEVER LINTED AT ALL.
+    //
+    // The block above scopes the type-aware setup to `files: ['**/*.ts']`, so
+    // the `ui` package's components would lint silently clean — the same
+    // unfailable-guard shape as ESLint 9's js/mjs/cjs-only discovery, which is
+    // already in the gotchas and which this project has now met twice.
+    //
+    // Probed 2026-07-29: a floating promise inside an SFC's <script setup> is
+    // reported with these lines and is NOT reported without them.
+    files: ['**/*.vue'],
+    languageOptions: {
+      parser: vueParser,
+      parserOptions: {
+        // vue-eslint-parser handles the SFC; the TS parser handles the script
+        // block it hands over. `extraFileExtensions` is what makes the
+        // project service accept a .vue path at all.
+        parser: tseslint.parser,
+        projectService: true,
+        tsconfigRootDir: import.meta.dirname,
+        extraFileExtensions: ['.vue'],
+      },
+    },
+    rules: {
+      // See the .ts block: tsc/vue-tsc own undefined-identifier checking.
+      'no-undef': 'off',
+      // WHAT ESLint CANNOT DO INSIDE AN SFC, stated rather than worked around.
+      //
+      // ESLint's TypeScript program does not run Vue's <script setup>
+      // compilation, so `defineProps` and its siblings have no resolvable type
+      // and the no-unsafe-* family reports every macro call as unsafe. That is
+      // the same limitation already in the gotchas as "tsc cannot resolve a
+      // .vue import at all" — and it is why `npm run typecheck` runs vue-tsc,
+      // which DOES compile SFCs and does check inside them.
+      //
+      // Turning these five off is a statement about which tool owns type
+      // checking here, not a suppression: the rules that survive are the ones
+      // probed to work in an SFC (2026-07-29), and they are the ones this
+      // project actually needs — no-floating-promises caught a real defect in
+      // every slice so far.
+      '@typescript-eslint/no-unsafe-call': 'off',
+      '@typescript-eslint/no-unsafe-assignment': 'off',
+      '@typescript-eslint/no-unsafe-member-access': 'off',
+      '@typescript-eslint/no-unsafe-argument': 'off',
+      '@typescript-eslint/no-unsafe-return': 'off',
     },
   },
   {
