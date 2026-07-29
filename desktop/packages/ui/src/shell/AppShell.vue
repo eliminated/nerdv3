@@ -1,0 +1,285 @@
+<script setup lang="ts">
+import { computed, ref, type Component } from 'vue';
+
+import { useStore } from '../data/store.js';
+import MockStamp from './MockStamp.vue';
+import GoalsView from '../views/GoalsView.vue';
+import LibraryView from '../views/LibraryView.vue';
+import ScheduleView from '../views/ScheduleView.vue';
+import SettingsView from '../views/SettingsView.vue';
+import StatsView from '../views/StatsView.vue';
+import SubjectsView from '../views/SubjectsView.vue';
+import TodayView from '../views/TodayView.vue';
+
+/**
+ * The sidebar shell, ported from app-flutter/lib/core/shell/app_shell.dart.
+ *
+ * Navigation is an index into a list, exactly as the Dart `ShellNav` notifier
+ * was — no router. A router would buy deep links this app has no use for, and
+ * would put a second source of truth beside the store.
+ */
+
+const store = useStore();
+
+interface Destination {
+  slug: string;
+  label: string;
+  view: Component;
+  /** Views that are entirely placeholder content — the sidebar shows a dot. */
+  planned?: boolean;
+}
+
+const DESTINATIONS: readonly Destination[] = [
+  { slug: 'today', label: 'Today', view: TodayView },
+  { slug: 'schedule', label: 'Schedule', view: ScheduleView, planned: true },
+  { slug: 'subjects', label: 'Subjects', view: SubjectsView },
+  { slug: 'goals', label: 'Goals', view: GoalsView, planned: true },
+  { slug: 'stats', label: 'Stats & Streaks', view: StatsView },
+  { slug: 'library', label: 'Library', view: LibraryView, planned: true },
+  // Settings is pinned to the bottom rather than listed with the rest, the
+  // same shape the Dart shell used (index === destinations.length).
+  { slug: 'settings', label: 'Settings', view: SettingsView },
+];
+
+const MAIN = DESTINATIONS.slice(0, -1);
+const SETTINGS = DESTINATIONS[DESTINATIONS.length - 1]!;
+
+const active = ref(0);
+/**
+ * Not persisted. Deferred decision C2: it is one localStorage line, but it
+ * would be the first UI preference this app stores, and where preferences live
+ * is a Phase 9 question.
+ */
+const expanded = ref(true);
+
+const current = computed(() => DESTINATIONS[active.value] ?? DESTINATIONS[0]!);
+</script>
+
+<template>
+  <div class="shell">
+    <div class="body">
+      <nav class="sidebar" :style="{ width: expanded ? '210px' : '56px' }">
+        <button
+          type="button"
+          class="brand"
+          data-testid="sidebar-toggle"
+          :title="expanded ? 'Collapse' : 'Expand'"
+          @click="expanded = !expanded"
+        >
+          <span class="na-marker brand-mark" />
+          <span v-if="expanded" class="na-kicker brand-word">NERDYAPP</span>
+        </button>
+
+        <button
+          v-for="(d, i) in MAIN"
+          :key="d.slug"
+          type="button"
+          class="nav-row"
+          :class="{ 'is-active': active === i }"
+          :data-testid="`nav-${d.slug}`"
+          @click="active = i"
+        >
+          <span class="nav-icon" :class="{ 'is-active': active === i }" />
+          <span v-if="d.planned" class="nav-dot" />
+          <span v-if="expanded" class="nav-label">{{ d.label }}</span>
+        </button>
+
+        <div class="spacer" />
+
+        <button
+          type="button"
+          class="nav-row"
+          :class="{ 'is-active': active === DESTINATIONS.length - 1 }"
+          :data-testid="`nav-${SETTINGS.slug}`"
+          @click="active = DESTINATIONS.length - 1"
+        >
+          <span class="nav-icon" :class="{ 'is-active': active === DESTINATIONS.length - 1 }" />
+          <span v-if="expanded" class="nav-label">{{ SETTINGS.label }}</span>
+        </button>
+      </nav>
+
+      <main class="content">
+        <!--
+          The notice bar is the SnackBar's replacement. A rejected write must
+          never be silent: the Flutter build lost a rating exactly that way, and
+          every mutation in the store routes its failure here.
+        -->
+        <div v-if="store.notice.value !== null" class="notice" data-testid="notice">
+          <span class="notice-text">{{ store.notice.value.message }}</span>
+          <button
+            type="button"
+            class="na-btn na-btn--ghost notice-dismiss"
+            data-testid="notice-dismiss"
+            @click="store.dismissNotice()"
+          >
+            Dismiss
+          </button>
+        </div>
+        <component :is="current.view" />
+      </main>
+    </div>
+
+    <footer class="status">
+      <span class="status-left">Local vault · offline</span>
+      <span class="status-mock">
+        <MockStamp label="mock · gamification">
+          <span>23-day streak · 48,210 XP</span>
+        </MockStamp>
+      </span>
+      <span class="status-version">v0.1.0</span>
+    </footer>
+  </div>
+</template>
+
+<style scoped>
+.shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  border-right: 2px solid var(--na-ink);
+  padding-block: 10px;
+  overflow: hidden;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  margin-bottom: 10px;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  text-align: left;
+}
+
+.brand-mark {
+  width: 13px;
+  height: 13px;
+  background: var(--na-accent);
+}
+
+.brand-word {
+  font-size: 11px;
+  color: var(--na-ink);
+  white-space: nowrap;
+}
+
+.nav-row {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  width: 100%;
+  padding: 10px 14px;
+  border: 0;
+  border-left: 3px solid transparent;
+  background: none;
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+}
+
+.nav-row.is-active {
+  border-left-color: var(--na-accent);
+  background: var(--na-accent-wash);
+}
+
+.nav-icon {
+  width: 11px;
+  height: 11px;
+  flex: none;
+  border: 1.5px solid var(--na-ink);
+}
+
+.nav-icon.is-active {
+  background: var(--na-accent);
+  border-color: var(--na-accent);
+}
+
+.nav-dot {
+  width: 5px;
+  height: 5px;
+  flex: none;
+  margin-left: -9px;
+  align-self: flex-end;
+  margin-bottom: 3px;
+  background: var(--na-faint-soft);
+}
+
+.nav-label {
+  font-size: 13.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.spacer {
+  flex: 1;
+}
+
+.content {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.notice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 36px;
+  background: var(--na-accent);
+  color: var(--na-ground);
+  font-size: 12.5px;
+}
+
+.notice-text {
+  flex: 1;
+}
+
+.notice-dismiss {
+  color: var(--na-ground);
+  font-size: 12px;
+}
+
+.status {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  flex: none;
+  min-height: 26px;
+  border-top: 2px solid var(--na-ink);
+  padding: 0 14px;
+  font-size: 11px;
+}
+
+.status-left {
+  color: var(--na-faint);
+}
+
+.status-mock {
+  margin-left: auto;
+  max-width: 320px;
+  font-size: 11px;
+  color: var(--na-faint-soft);
+}
+
+.status-version {
+  letter-spacing: 0.6px;
+  color: var(--na-faint);
+}
+</style>

@@ -97,7 +97,20 @@ export default tseslint.config(
     // throw out of a Promise-returning function — which neither `.catch()` nor
     // `Promise.all` catches. That defect was found for real in P31A.
     files: ['packages/ui/test/**/*.ts'],
-    rules: { '@typescript-eslint/require-await': 'off' },
+    rules: {
+      '@typescript-eslint/require-await': 'off',
+      // The .vue limitation again, reaching one file further out: a `.ts` that
+      // IMPORTS an SFC gets an `error`-typed binding, because ESLint's program
+      // does not run Vue's compiler — so every component passed to `mount()`
+      // reads as unsafe. These files are inside ui's tsconfig and ARE checked,
+      // by vue-tsc, which resolves SFCs natively. Probed: a genuine type error
+      // in a test file turns `npm run typecheck` red.
+      '@typescript-eslint/no-unsafe-call': 'off',
+      '@typescript-eslint/no-unsafe-assignment': 'off',
+      '@typescript-eslint/no-unsafe-member-access': 'off',
+      '@typescript-eslint/no-unsafe-argument': 'off',
+      '@typescript-eslint/no-unsafe-return': 'off',
+    },
   },
   {
     // Files outside every package tsconfig, so type-aware rules cannot run and

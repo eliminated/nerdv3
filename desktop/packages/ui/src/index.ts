@@ -14,7 +14,10 @@
  * comment marker. A reworded comment is the cheap half of that trade.)
  */
 
+export { default as AppRoot } from './AppRoot.vue';
 export { default as MockStamp } from './shell/MockStamp.vue';
+
+export { dateLine, hhmm, hhmmss, interruptionLabel, startedAtLine } from './data/format.js';
 
 export type { Gateway, SubjectDraft, SurveyDraft } from './data/gateway.js';
 
