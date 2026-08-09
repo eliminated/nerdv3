@@ -3,6 +3,7 @@ import {
   ValidationError,
   type Repositories,
   type SubjectFields,
+  type SurveyFields,
 } from '@nerdyapp/core';
 
 import { channelName, type Channel, type IpcResult } from '../shared/ipc.js';
@@ -71,6 +72,35 @@ function asSubjectFields(value: unknown): SubjectFields {
   };
 }
 
+/**
+ * The survey's own boundary check, mirroring `asSubjectFields`.
+ *
+ * It establishes only that an object arrived and forwards the fields as the
+ * repository declares them. Every value is validated downstream in core's
+ * `rules.ts` — `focusRating` is asserted 1–5 BEFORE the nullable path (the
+ * boundary erases `number`, so a missing field arrives as null and would
+ * otherwise reach a raw NOT NULL constraint instead of a typed
+ * `ValidationError`), and the note is bounded rather than merely trimmed.
+ *
+ * The `?? null` on the optional ratings is not cosmetic: `undefined` does not
+ * survive structured clone as a property, and the repository's `?? null` would
+ * cover it, but writing it here keeps the two layers agreeing about what
+ * "absent" means rather than relying on one of them.
+ */
+function asSurveyFields(value: unknown): SurveyFields {
+  if (typeof value !== 'object' || value === null) {
+    throw new ValidationError(`a survey draft must be an object, got ${typeof value}`);
+  }
+  const d = value as Record<string, unknown>;
+  return {
+    sessionId: String(d['sessionId']),
+    focusRating: d['focusRating'] as number,
+    comprehensionRating: (d['comprehensionRating'] ?? null) as number | null,
+    difficultyRating: (d['difficultyRating'] ?? null) as number | null,
+    note: (d['note'] ?? null) as string | null,
+  };
+}
+
 export function registerIpc(reg: IpcRegistrar): void {
   const { repositories: repos, controller } = reg;
 
@@ -105,6 +135,11 @@ export function registerIpc(reg: IpcRegistrar): void {
 
     listHistory: () => repos.sessions.listHistory(),
     loadSessionDetail: (sessionId) => repos.sessions.loadSessionDetail(String(sessionId)),
+
+    // The survey's ratings and note. `core` refuses any session that did not
+    // end normally, and refuses a second row for the same session — both are
+    // the data layer's job, inside a transaction, not the dialog's.
+    saveSurvey: (draft) => repos.surveys.save(asSurveyFields(draft)),
   };
 
   // Driven off `handlers`, NOT off CHANNELS.

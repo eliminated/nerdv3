@@ -65,20 +65,24 @@ const pausedSoFar = computed(() => {
 });
 
 /**
- * End must latch: a second activation inside end()'s await window ran the end
- * path twice in the Flutter build and unwound the whole shell. Disabled for
- * the duration of the await.
+ * Ending is the SHELL's job, not this component's: the survey has to attach to
+ * the session that just ended and must outlive this overlay, which unmounts the
+ * instant the session is gone. FocusBar asks; the shell captures the id, ends,
+ * and opens the survey.
+ */
+const emit = defineEmits<{ end: [] }>();
+
+/**
+ * End must latch: a second activation inside the end's await window ran the end
+ * path twice in the Flutter build and unwound the whole shell. The latch is
+ * never released — this component is unmounted by the end it just asked for.
  */
 const ending = ref(false);
 
-async function end(): Promise<void> {
+function end(): void {
   if (ending.value) return;
   ending.value = true;
-  try {
-    await store.endSession();
-  } finally {
-    ending.value = false;
-  }
+  emit('end');
 }
 
 /** The self-report count, straight from the mutation's return (spec §4.4). */

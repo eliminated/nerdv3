@@ -31,6 +31,7 @@ export type {
   SubjectFields,
   SubjectRepository,
   SubjectRow,
+  SurveyFields,
   SurveyRepository,
 } from './data/ports.js';
 

@@ -18,7 +18,7 @@ import { SessionController } from '../src/main/session-controller.js';
  */
 
 test('the allowlist is exactly the operations this build supports', () => {
-  // Hand-written, sorted. An eleventh capability fails here until someone
+  // Hand-written, sorted. A fifteenth capability fails here until someone
   // deliberately edits this list — in front of a reviewer.
   expect([...CHANNELS]).toEqual([
     'backupDatabase',
@@ -30,6 +30,7 @@ test('the allowlist is exactly the operations this build supports', () => {
     'listSubjects',
     'loadSessionDetail',
     'logSelfReport',
+    'saveSurvey',
     'setSubjectArchived',
     'startSession',
     'togglePause',

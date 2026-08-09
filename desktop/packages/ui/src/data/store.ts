@@ -106,6 +106,31 @@ export function createStore(gateway: Gateway): Store {
     }
   }
 
+  /**
+   * `run` for a mutation that resolves to nothing, reporting whether it wrote.
+   *
+   * A `void` gateway call resolves to `undefined` on SUCCESS, so
+   * `(await run(...)) !== undefined` — which is what this file did until the
+   * survey channel existed to exercise it — reported every successful void
+   * write as a refusal. Nothing noticed while `saveSurvey` was the only caller
+   * and there was no handler behind it: the defect shipped in the plan's own
+   * code and survived a review of this file, because no test could reach it.
+   *
+   * The flag is set only after `work()` resolves, so it cannot be true for a
+   * write that threw.
+   */
+  async function runOk(
+    work: () => Promise<void>,
+    invalidates: readonly Invalidatable[],
+  ): Promise<boolean> {
+    let wrote = false;
+    await run(async () => {
+      await work();
+      wrote = true;
+    }, invalidates);
+    return wrote;
+  }
+
   return {
     subjects,
     archivedSubjects,
@@ -161,8 +186,8 @@ export function createStore(gateway: Gateway): Store {
     // be cargo cult. Returns a boolean because a `void` mutation cannot tell
     // "wrote" from "refused" — and the flow must not close the dialog on a
     // refusal, or the user believes a rating was kept that was not.
-    saveSurvey: async (draft) =>
-      (await run(() => gateway.saveSurvey(draft), [sessionDetail(draft.sessionId)])) !== undefined,
+    saveSurvey: (draft) =>
+      runOk(() => gateway.saveSurvey(draft), [sessionDetail(draft.sessionId)]),
 
     backupDatabase: () => run(() => gateway.backupDatabase(), []),
   };
