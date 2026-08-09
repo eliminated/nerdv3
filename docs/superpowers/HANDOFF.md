@@ -1,6 +1,96 @@
 # Session Handoff — NerdyApp Companion (build iteration **V3** — desktop stack changed 2026-07-27)
 
-> ## ⏩ LATEST (2026-07-29, "P31C-1 — the `ui` package, decision C1" session) — READ THIS FIRST
+> ## ⏩ LATEST (2026-08-09, "P31C-1 part 2 — tasks 9–14, C1 review applied" session) — READ THIS FIRST
+>
+> **State:** on **`feat/p31c-1-views`**, clean, pushed. Last commit **`dfea21d`**, nine commits on
+> top of `54f7ae6` (main). **[PR #9](https://github.com/eliminated/nerdv3/pull/9) is OPEN and
+> awaiting Isaac's squash-merge into `main`** — the merge itself was permission-blocked for the
+> agent session, deliberately left to a human. **CI is green on both jobs** (`build` + `desktop`).
+> **279 tests (32 app + 188 core + 59 ui), up from 264.** `npm test`, `npm run typecheck`,
+> `npm run lint`, `npm run verify:sqlite`, `npm run verify:builds` all exit 0. **Both smokes PASS
+> against the new DOM** — the product one on a throwaway `--nerdy-data-dir`.
+>
+> ### ⚠️ THE GROUND MOVED SINCE THE LAST HANDOFF — three facts before anything else
+>
+> 1. **Isaac squash-merged the mid-flight branch as PR #8 into `main`** (`54f7ae6`, 2026-08-09).
+>    `main` now carries tasks 1–8; **`feat/v4-electron-rewrite` is retired as the staging branch**
+>    and everything from here lands on `main`. The old handoff's "main is still at d70d6a8,
+>    deliberately" is history.
+> 2. **The repo moved machines: it now lives at `D:\Projects\nerdv3`**, not `C:\`. Git identity was
+>    reconfigured repo-locally (eliminated / isaac.nizne@gmail.com). **No real database exists on
+>    this machine at all** — `%APPDATA%\com.nerdyapp\` is absent, before and after the smokes.
+> 3. A stray **empty `package-lock.json` sits untracked at the repo root** (an accidental root-level
+>    npm run). Deleting it was permission-blocked; remove it by hand. `*.log` is now gitignored.
+>
+> ### What shipped (tasks 9–14 — P31C-1 is code-complete)
+>
+> The four remaining views (**Stats** with the real inline detail expansion and
+> `forgetSessionDetail` on collapse · **Today** with the start card · **Settings** with real
+> backup · **Schedule/Goals/Library** each entirely inside ONE `MockStamp`, enforced by a
+> *rendered* honesty test) · **FocusBar** (96px tabular clock from
+> `ActiveSession.restore(snapshot).elapsedMs(now)`, latched End, count from `logSelfReport`'s
+> return; overlays the shell whenever `activeSession` is ready and non-null) · **the renderer is
+> three lines** mounting `AppRoot` with `window.nerdy`; `App.vue` deleted · **`@nerdyapp/core`
+> gained a `/rules` subpath export** (runtime values — kind constants, `SUBJECT_SOURCES` — from the
+> root dragged `node:sqlite` into the browser bundle; the build FAILED until the imports moved) ·
+> **the smoke rewritten**: 12 checks against the new DOM, including a font check, and a rejected
+> `executeJavaScript` now fails the flow instead of hanging the app (the old flow hung exactly
+> that way against the new DOM).
+>
+> **The font/CSP question (spec §8 risk 1) is ANSWERED, in the built app, output seen:** Chromium
+> admits sibling `file://` font assets under `default-src 'self'`. All three Archivo faces report
+> `status: loaded`, `document.fonts.check` passes for 400/600/800, and a permanent smoke check
+> (`the Archivo faces load under the CSP`) pins it in both executables. **No CSP change, no
+> inlining, no system-stack fallback.**
+>
+> ### ⚠️ THE C1 REVIEW RAN (per plan task 14 step 5) — the counter held; three findings applied
+>
+> The generation counter survived every ordering the reviewer tried. What it found instead:
+> 1. **IMPORTANT — every invalidation blanked its views.** `run()` flipped a ready resource to
+>    `loading` for the whole reload, so **FocusBar unmounted mid-session on every pause/resume**
+>    (AppShell gates the overlay on `ready`) and the visible self-report count reset. Fixed:
+>    revalidation keeps the last good value. Probed red.
+> 2. **IMPORTANT — the invalidation-map tests could not see WHEN the reload ran.** Moving
+>    `invalidate()` before `await work()` passed the entire suite while views settled on pre-write
+>    data. `createSubject`/`updateSubject` now assert post-mutation CONTENT (the rename must reach
+>    the history rows); the sabotage now fails three tests. Probed red.
+> 3. **MINOR — `invalidate()` was a no-op on a resource whose only load errored**; a mounted view
+>    sat on a stale error after a mutation fixed the world. Now retries, bounded by mutations.
+>    Probed red — and the probe had to bypass `ensure()`, whose stale-flag retry masked it.
+>
+> ### Other findings this session
+>
+> - **core's write-confinement guard fired on `StatsView.vue`** — the table name inside
+>    `v-for="… in ….interruptions"`, a quoted template attribute, reads to the literal scan as a
+>    reach. Fix: property access moved to a script computed; **the guard untouched** (fourth
+>    consecutive guard-fires-on-its-consumers'-text case; still designed behaviour).
+> - **The plan's "pick the last `<select>` option" smoke step started a SEEDED subject** — the test
+>    build's fixture binding seeds examples, so "last" was the oldest seed and the flow failed to
+>    find its own name in history. The smoke now selects by label. (The plan snippet assumed an
+>    empty list; the product build's fresh throwaway DB masked it there.)
+> - FocusBar timer and latch probes seen red (counter-style elapsed; `:disabled` removed).
+>
+> ### ▶ DO THIS NEXT
+>
+> 1. **Isaac: squash-merge [PR #9](https://github.com/eliminated/nerdv3/pull/9)** (CI already
+>    green) and delete the branch.
+> 2. **Isaac: the visual walkthrough is OWED** — jsdom has no layout engine and the smoke cannot
+>    see; spec §8 risk 3 keeps the how-it-looks check manual. Launch `nerdyapp-test` and walk the
+>    seven views + a full session.
+> 3. **PR-2 (tasks 15–19)** on `feat/p31c-2-session-flow` **off `main`** (not off the retired
+>    integration branch): `saveSurvey` (allowlist 13 → 14, surface test edited FIRST and seen red) ·
+>    the interaction counter **and its probe, whose two zero-assertions are the whole point** · the
+>    survey dialog · the mode prompt · the eight budget tests · the smoke extension · **the
+>    dedicated survey-interaction-budget review before PR-2 merges**.
+> 4. Then **P31D** (parity verification), which still owes the one-hour wall-clock accuracy check
+>    and the crash-recovery kill test against the real build.
+>
+> **Next-session execution:** **Hybrid** — inline by default; the one remaining dedicated review
+> target is the survey interaction budget (C1's is done). Isaac's standing choice. Hybrid is now
+> seven-for-seven: this session it caught a mid-session FocusBar unmount and an
+> invalidation-ordering hole no green test suite could see.
+> ---
+> ## ⏪ PREVIOUS (2026-07-29, "P31C-1 — the `ui` package, decision C1" session)
 >
 > **State:** on **`feat/p31c-1-ui-shell`**, clean, **not pushed and NOT merged**. Last commit
 > **`d89aa79`**, ten commits on top of `366b3c0`. The base branch `feat/v4-electron-rewrite` is
