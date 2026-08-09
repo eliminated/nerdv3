@@ -136,6 +136,10 @@ export default tseslint.config(
         process: 'readonly',
         Buffer: 'readonly',
         URL: 'readonly',
+        // The crash-recovery harness waits for a marker line before killing the
+        // child, so it needs a timeout it can cancel.
+        setTimeout: 'readonly',
+        clearTimeout: 'readonly',
       },
     },
     rules: { '@typescript-eslint/no-require-imports': 'off' },
