@@ -23,7 +23,21 @@ export interface SurveyResult {
   note: string | null;
 }
 
-const emit = defineEmits<{ save: [result: SurveyResult]; skip: [] }>();
+/**
+ * `save` carries a `settle` callback the flow MUST call.
+ *
+ * The latch has to be held across the shell's await — that is what makes one
+ * double-click one write. But the shell deliberately keeps a refused survey
+ * open, and a latch that was never released left the dialog unclosable at any
+ * interaction cost: Save, Skip and Escape all returned on their first line
+ * while a fixed, full-window scrim covered the notice bar's own Dismiss button.
+ * The window was bricked until the app restarted. Found by the independent
+ * budget review; the budget suite had only ever measured a pristine dialog.
+ */
+const emit = defineEmits<{
+  save: [result: SurveyResult, settle: (wrote: boolean) => void];
+  skip: [];
+}>();
 
 const focus = ref<number | null>(null);
 const comprehension = ref<number | null>(null);
@@ -46,14 +60,23 @@ function save(): void {
   // rated, which is exactly what masterplan decision 5 refuses.
   if (closing.value || focus.value === null) return;
   closing.value = true;
-  emit('save', {
-    focusRating: focus.value,
-    comprehensionRating: comprehension.value,
-    difficultyRating: difficulty.value,
-    // Empty means no note, not an empty note: a blank row would be a value the
-    // user never gave.
-    note: note.value.trim() === '' ? null : note.value,
-  });
+  emit(
+    'save',
+    {
+      focusRating: focus.value,
+      comprehensionRating: comprehension.value,
+      difficultyRating: difficulty.value,
+      // Empty means no note, not an empty note: a blank row would be a value
+      // the user never gave.
+      note: note.value.trim() === '' ? null : note.value,
+    },
+    (wrote) => {
+      // Released only on refusal. On success this component is unmounted by the
+      // shell, so releasing would be pointless; on refusal the user must be
+      // able to fix the rating, retry, or leave.
+      if (!wrote) closing.value = false;
+    },
+  );
 }
 
 function skip(): void {

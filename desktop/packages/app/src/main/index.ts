@@ -59,6 +59,14 @@ function createWindow(bindings: AppBindings): BrowserWindow {
   const win = new BrowserWindow({
     width: 1280,
     height: 860,
+    // A floor, not decoration: the survey dialog scrolls its own body, so a
+    // window resized short enough puts Save below the fold — and reaching it
+    // then costs a WHEEL, which the interaction counter cannot observe. The
+    // budget would still read 2 while the user spent 3 (budget review,
+    // finding 5). 600 keeps the dialog whole; the design is a fixed desktop
+    // canvas and never claimed to work smaller.
+    minHeight: 600,
+    minWidth: 900,
     show: !isSmoke,
     title: bindings.label,
     webPreferences: {

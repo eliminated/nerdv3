@@ -88,6 +88,31 @@ test('THE TRAP: wrapper.trigger() and a direct value assignment count ZERO', asy
   expect(counter.count, 'assigning .value dispatches no key event').toBe(0);
 });
 
+test('THE SECOND TRAP: user-event itself has zero-event APIs', async () => {
+  // The driver is NOT the guarantee. Using `user-event` is treated in
+  // session-flow.test.ts as what makes the budget real, and for `click` and
+  // `keyboard` it is — but `paste` dispatches only `paste` + `input`, and
+  // `clear` only `input`. Neither a pointer nor a key event: the exact DOM
+  // analogue of Flutter's `tester.enterText`, reachable without leaving the
+  // approved driver.
+  //
+  // The asymmetry is what makes it a hazard rather than a curiosity: a real
+  // user pasting spends TWO counted keydowns on Ctrl+V, so a test written with
+  // `user.paste` under-reports against the human — in the direction that hides
+  // a violation. Found by the independent budget review.
+  const user = userEvent.setup();
+  const wrapper = mount(Probe, { attachTo: document.body });
+  const input = wrapper.find('[data-testid="i"]').element as HTMLInputElement;
+  counter = new InteractionCounter();
+  counter.attach();
+
+  input.focus();
+  await user.paste('typed');
+  expect(counter.count, 'user.paste dispatches neither pointer nor key').toBe(0);
+  await user.clear(input);
+  expect(counter.count, 'user.clear dispatches neither either').toBe(0);
+});
+
 test('the counter sees events inside a subtree teleported out of the component', async () => {
   // The survey dialog teleports to `document.body`, so it is NOT inside the
   // mounted wrapper. Fails if the listener is ever moved off `document` onto

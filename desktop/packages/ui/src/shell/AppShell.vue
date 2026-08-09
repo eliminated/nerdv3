@@ -108,13 +108,22 @@ async function endSession(): Promise<void> {
   if (sessionId !== null) surveyFor.value = sessionId;
 }
 
-async function submitSurvey(result: SurveyResult): Promise<void> {
+async function submitSurvey(
+  result: SurveyResult,
+  settle: (wrote: boolean) => void,
+): Promise<void> {
   const sessionId = surveyFor.value;
-  if (sessionId === null) return;
+  if (sessionId === null) {
+    settle(false);
+    return;
+  }
   const wrote = await store.saveSurvey({ sessionId, ...result });
   // Closed only on success: a refusal must leave the dialog up with the notice
   // showing, or the user walks away believing a rating was kept that was not.
   if (wrote) surveyFor.value = null;
+  // ALWAYS settled, on both paths: the dialog holds its double-click latch
+  // until this call, and a refusal that never settled left it unclosable.
+  settle(wrote);
 }
 
 /**

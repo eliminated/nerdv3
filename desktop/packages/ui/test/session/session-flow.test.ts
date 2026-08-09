@@ -64,6 +64,19 @@ test('the survey opens on the End click itself, costing nothing extra', async ()
 
   expect(m.wrapper.find('[data-testid="survey-dialog"]').exists()).toBe(true);
   expect(counter.count, 'the End click and nothing more').toBe(1);
+
+  // Present is not the same as REACHABLE (budget review, finding 3): a dialog
+  // that opened as "How did it go? [Rate]" with the cells behind `v-show`
+  // would satisfy `.exists()`, resolve the selector, and count the click —
+  // costing a real user three interactions for a suite reading two.
+  //
+  // ITS LIMIT, stated rather than hidden: jsdom applies no stylesheet, so a
+  // class-based hide is invisible to any assertion here. "The survey is usable
+  // the instant it opens" therefore stays on the manual walk, consistent with
+  // the spec's jsdom non-goal.
+  const cell = el(m, 'focus-4');
+  expect(cell.closest('[hidden]')).toBeNull();
+  expect(cell.style.display).not.toBe('none');
 });
 
 test('the common survey path costs exactly two interactions and records it', async () => {
@@ -88,6 +101,11 @@ test('the common survey path costs exactly two interactions and records it', asy
     }),
   ]);
   expect(m.wrapper.find('[data-testid="survey-dialog"]').exists()).toBe(false);
+  // THE RIGHT EDGE of the budget window (budget review, finding 2). A modal
+  // the shell raises AFTER the save — a streak card, a "keep going?" prompt —
+  // appears without an interaction, so every assertion above stays green while
+  // the user pays a third click. Counting alone cannot see behind the window.
+  expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(0);
 });
 
 test('the survey is dismissible in exactly one interaction and records nothing', async () => {
@@ -226,6 +244,44 @@ test('a refused survey keeps the dialog open and says why', async () => {
   expect(m.wrapper.find('[data-testid="survey-dialog"]').exists()).toBe(true);
   expect(m.store.notice.value?.kind).toBe('DomainStateError');
   expect(m.fake.repos.store.surveys).toEqual([]);
+
+  // AND THE USER CAN STILL LEAVE, for one interaction (budget review, finding
+  // 1 — a Critical). The dialog's double-click latch used to be permanent, so
+  // after a refusal Save, Skip and Escape all returned on their first line
+  // while a fixed full-window scrim covered the notice bar's own Dismiss:
+  // the window was bricked until restart, and "exactly 1 to dismiss" was
+  // unsatisfiable in the one state the budget suite never entered.
+  //
+  // Any rejection reaches here, not just a crashed session — an IPC failure or
+  // a locked database goes down the same path.
+  const counter = counting();
+  counter.attach();
+  await user.click(el(m, 'survey-skip'));
+  await settle(m.wrapper);
+  expect(counter.count).toBe(1);
+  expect(document.querySelector('[data-testid="survey-dialog"]')).toBeNull();
+});
+
+test('a refused survey can be corrected and re-saved without reopening anything', async () => {
+  // The other half of finding 1: the latch must release, not merely allow a
+  // skip. Fails if `settle` is dropped on the refusal path — the retry click
+  // would be swallowed and the rating lost for good.
+  const m = mountWithStore(AppShell);
+  await runToSurvey(m);
+  const user = userEvent.setup();
+  m.fake.repos.store.sessions[0]!.endReason = 'crashed';
+  await user.click(el(m, 'focus-4'));
+  await user.click(el(m, 'survey-save'));
+  await settle(m.wrapper);
+
+  // The world is fixed — the session really did end normally.
+  m.fake.repos.store.sessions[0]!.endReason = 'user_ended';
+  await user.click(el(m, 'survey-save'));
+  await settle(m.wrapper);
+
+  expect(m.fake.repos.store.surveys).toHaveLength(1);
+  expect(m.fake.repos.store.surveys[0]?.focusRating).toBe(4);
+  expect(document.querySelector('[data-testid="survey-dialog"]')).toBeNull();
 });
 
 test('the mode chosen in the prompt is the mode the session records', async () => {
