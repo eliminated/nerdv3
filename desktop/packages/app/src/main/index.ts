@@ -54,6 +54,26 @@ export interface OpenedBindings {
 
 const isSmoke = process.argv.includes('--smoke');
 
+/**
+ * The two halves of the automated crash-recovery check (P31D).
+ *
+ * `--crash-arm` drives a real session to a paused → resumed → paused state and
+ * then STAYS ALIVE, so the parent script can kill the process outright. Nothing
+ * closes the database and nothing writes `ended_at`, which is precisely the
+ * state a crash leaves behind.
+ *
+ * `--crash-verify` relaunches against the same directory — recovery runs at
+ * open, as it always does — and reads the result back out of the Stats view.
+ *
+ * These are `--smoke`-family flags on the same footing as `--smoke` itself:
+ * they only ever do anything on a build already told to run headlessly, and the
+ * product path is untouched. They REDUCE the manual kill test, they do not
+ * replace it: a killed process is not a lost power supply, and no scripted
+ * flow watches the app the way a person does.
+ */
+const isCrashArm = isSmoke && process.argv.includes('--crash-arm');
+const isCrashVerify = isSmoke && process.argv.includes('--crash-verify');
+
 // CI runners have no usable GPU, and the resulting "GPU state invalid" churn is
 // noise at best and a hang at worst. Must be called before `whenReady`.
 if (isSmoke) app.disableHardwareAcceleration();
@@ -315,6 +335,130 @@ async function runSmokeFlow(win: BrowserWindow): Promise<boolean> {
   return failures.length === 0;
 }
 
+/**
+ * Drives a real session to the state a crash is interesting from, then reports
+ * ready and does nothing else. The parent kills the process from here.
+ *
+ * Paused → resumed → paused, because the recovery watermark is the last
+ * PERSISTED write: `updated_at` advances on every pause, so a session killed
+ * while paused recovers to a duration the test can predict. A session killed
+ * while RUNNING recovers to ~0 by design — the honest lower bound — which is
+ * why the manual checklist says so and why this arms a paused one.
+ */
+async function runCrashArm(win: BrowserWindow): Promise<void> {
+  const js = (expr: string): Promise<unknown> => win.webContents.executeJavaScript(expr);
+  const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+  const click = async (testId: string): Promise<void> => {
+    await js(`document.querySelector('[data-testid="${testId}"]').click()`);
+    await wait(250);
+  };
+  const waitFor = async (testId: string, timeoutMs = 5000): Promise<void> => {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      if ((await js(`document.querySelector('[data-testid="${testId}"]') !== null`)) === true) return;
+      if (Date.now() > deadline) throw new Error(`[crash-arm] never saw ${testId}`);
+      await wait(100);
+    }
+  };
+
+  const name = `Crash ${String(Date.now())}`;
+  await click('nav-subjects');
+  await waitFor('new-subject');
+  await click('new-subject');
+  await waitFor('subject-name');
+  await js(
+    `(() => { const i = document.querySelector('[data-testid="subject-name"]');
+      i.value = ${JSON.stringify(name)};
+      i.dispatchEvent(new Event('input', { bubbles: true })); })()`,
+  );
+  await click('subject-submit');
+
+  await click('nav-today');
+  await waitFor('today-subject');
+  await js(`(() => { const s = document.querySelector('[data-testid="today-subject"]');
+    s.value = [...s.options].find((o) => o.text === ${JSON.stringify(name)}).value;
+    s.dispatchEvent(new Event('input', { bubbles: true }));
+    s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await click('today-start');
+  await waitFor('mode-prompt');
+  await click('mode-focus');
+  await waitFor('focus-timer');
+
+  /*
+   * The pause is DELIBERATELY LONGER THAN THE ACTIVE TIME.
+   *
+   * Active ≈ 3s against ≈ 9s of wall clock. With a short pause the two numbers
+   * are within a second of each other and the assertion cannot tell correct
+   * recovery from a recovery that folded the pause into the duration — which
+   * is the exact regression architecture.md §3.4 forbids, and the one this
+   * check exists to catch. Ask what would make it fail: with a 1s pause,
+   * nothing would.
+   */
+  await wait(2000);
+  await click('toggle-pause');
+  await wait(5000);
+  await click('toggle-pause');
+  await wait(1000);
+  await click('toggle-pause');
+  await wait(500);
+
+  const elapsed = (await js(
+    'document.querySelector(\'[data-testid="focus-timer"]\').innerText',
+  )) as string;
+  // The parent waits for this line and then kills the process. Printed AFTER
+  // the last pause has been persisted, so the watermark it will be judged
+  // against is already on disk.
+  console.log(`=== CRASH ARMED === subject=${name} elapsed=${elapsed}`);
+}
+
+/** Reads what recovery did, out of the Stats view rather than out of SQL. */
+async function runCrashVerify(win: BrowserWindow): Promise<boolean> {
+  const js = (expr: string): Promise<unknown> => win.webContents.executeJavaScript(expr);
+  const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+  await js(`document.querySelector('[data-testid="nav-stats"]').click()`);
+  await wait(600);
+  const rows = (await js(
+    `[...document.querySelectorAll('[data-testid="history-row"]')].map((r) => r.innerText)`,
+  )) as string[];
+
+  console.log('=== CRASH VERIFY ===');
+  for (const row of rows) console.log(`  row: ${row.replace(/\s+/g, ' ')}`);
+
+  const failures: string[] = [];
+  if (rows.length !== 1) failures.push(`expected exactly one session, saw ${String(rows.length)}`);
+  const row = rows[0] ?? '';
+  // The label is the whole point: without it a lower-bound duration is
+  // indistinguishable from a real one, and a crashed session must never
+  // qualify a streak day.
+  if (!row.includes('crashed')) failures.push('the recovered session is not labelled crashed');
+  /*
+   * The arm phase ran ≈3s of ACTIVE time inside ≈9s of wall clock, with a 5s
+   * pause in the middle. So:
+   *   * below 2s means the pause bookkeeping lost real work, or the watermark
+   *     never advanced (a never-paused kill recovers to ~0 — by design, but
+   *     this session was paused twice);
+   *   * above 5s means the pause was folded INTO the duration, which is the
+   *     regression architecture.md §3.4 forbids. A wall-clock recovery lands
+   *     at ~9 and fails here.
+   * A 1-second tolerance covers epoch-second truncation at both ends.
+   */
+  const seconds = /(\d\d):(\d\d):(\d\d)/.exec(row);
+  const total =
+    seconds === null
+      ? -1
+      : Number(seconds[1]) * 3600 + Number(seconds[2]) * 60 + Number(seconds[3]);
+  if (total < 2 || total > 5) {
+    failures.push(
+      `recovered duration ${String(total)}s is not the pre-pause active time ` +
+        `(expected ~3s of active work inside ~9s of wall clock)`,
+    );
+  }
+
+  for (const f of failures) console.log(`  ! ${f}`);
+  return failures.length === 0;
+}
+
 export function start(bindings: AppBindings): void {
   outRoot = bindings.outRoot;
 
@@ -431,6 +575,21 @@ export function start(bindings: AppBindings): void {
       // the keyboard — it proves the window loaded and Vue mounted, and nothing
       // about how it looks. The visual check stays on Isaac's manual list.
       await new Promise<void>((resolve) => win.webContents.once('did-finish-load', () => { resolve(); }));
+
+      if (isCrashArm) {
+        // Deliberately does NOT exit: the parent kills this process, which is
+        // the whole point. An orderly quit here would close the database and
+        // write `ended_at`, leaving nothing for recovery to find.
+        await runCrashArm(win);
+        return;
+      }
+      if (isCrashVerify) {
+        const recovered = await runCrashVerify(win);
+        console.log(recovered ? '=== CRASH PASS ===' : '=== CRASH FAIL ===');
+        app.exit(recovered ? 0 : 1);
+        return;
+      }
+
       const ok = await runSmokeFlow(win);
       if (!ok) {
         const html = (await win.webContents.executeJavaScript(

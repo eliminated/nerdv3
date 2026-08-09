@@ -12,6 +12,7 @@
     "smoke": "electron-vite build && node scripts/smoke-product.mjs",
     "smoke:product": "node scripts/smoke-product.mjs",
     "smoke:test": "electron out/main/nerdyapp-test.js --smoke",
+    "verify:crash": "node scripts/crash-recovery.mjs",
     "verify:builds": "node scripts/verify-build-isolation.mjs"
   },
   "dependencies": {
