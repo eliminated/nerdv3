@@ -1,14 +1,46 @@
 # Session Handoff — NerdyApp Companion (build iteration **V3** — desktop stack changed 2026-07-27)
 
-> ## ⏩ LATEST (2026-08-09, "P31D begins — the schema-drift guard" session) — READ THIS FIRST
+> ## ⏩ LATEST (2026-08-09, "P31D — the schema-drift guard and the crash harness" session) — READ THIS FIRST
 >
-> **State:** on **`feat/p31d-schema-drift-guard`**, clean, pushed. One commit (**`f966dc7`**) on
-> top of `19a3e9a`. **[PR #11](https://github.com/eliminated/nerdv3/pull/11) is OPEN**, **CI green
-> on both jobs**, awaiting Isaac's squash-merge (merging is permission-blocked for the agent).
-> **PRs #9 AND #10 were merged by Isaac this session, so `main` carries the whole of P31C.**
-> **306 tests (32 app + 199 core + 85 ui).** All six gates exit 0; both smokes PASS 14/14.
+> **State:** on **`feat/p31d-crash-recovery-harness`**, clean, pushed.
+> **[PR #12](https://github.com/eliminated/nerdv3/pull/12) is OPEN**, **CI green on both jobs**,
+> awaiting Isaac's squash-merge (merging is permission-blocked for the agent).
+> **PRs #9, #10 AND #11 were merged by Isaac this session**, so `main` carries the whole of P31C
+> plus the schema-drift guard.
+> **306 tests (32 app + 199 core + 85 ui).** Every gate exits 0 — `test`, `typecheck`, `lint`,
+> `verify:sqlite`, `verify:builds`, both smokes (14/14), and the new **`verify:crash`**.
 >
-> ### What shipped: the live-database half of the schema freeze
+> ### THE CODE SIDE OF P31D IS NOW COMPLETE. What remains is manual and is Isaac's.
+>
+> ### Shipped second: the crash-recovery kill test, automated (PR #12)
+>
+> `npm run verify:crash` launches the real product binary against a throwaway database, drives it
+> to a paused session, **kills the process outright**, relaunches, and asserts what recovery made
+> of the wreckage.
+>
+> **It does NOT discharge the manual kill test.** A killed process is not a lost power supply, and
+> nothing scripted watches the app the way a person does. It buys repeatability.
+>
+> **The decision that makes it a test rather than a demo: the pause is deliberately LONGER than
+> the active time** — ≈3s of work inside ≈9s of wall clock. The first version used a 0.6s pause;
+> it passed and **could not have failed**, because active time and wall clock sat within a second
+> of each other, so nothing could distinguish correct recovery from one that folded the pause into
+> the duration (the regression architecture.md §3.4 forbids, and the whole reason the check
+> exists). Probes: folding the pause recovers 9s not 3s → fail; writing `end_reason='user_ended'`
+> loses the label → fail.
+>
+> **⚠️ A PROBE THAT LIED, recorded because it nearly became a false finding.** The first label
+> probe used `perl -0p` without `/g`, so it rewrote the first match in the file — **a comment** —
+> and the run passed. Read at face value that is "the check misses a missing label": a false
+> negative about my own test. **Confirm the edit landed on CODE, not merely that the command ran.**
+>
+> Implementation notes: the kill is `taskkill /F` on the process **TREE**, never `child.kill()` —
+> Electron's children keep the database file open, and on Windows the relaunch then fails, which
+> reads as a recovery bug rather than a harness one. `--crash-arm` deliberately stays alive (an
+> orderly quit would write `ended_at` and leave nothing to recover); `--crash-verify` reads the
+> result out of the **Stats view**, not out of SQL.
+>
+> ### Shipped first: the live-database half of the schema freeze (PR #11, merged)
 >
 > `openDatabase` now **refuses a database whose shape is not frozen schema v1**. `schema.test.ts`
 > only ever guarded a database the process had just built from `schema.sql`; every statement in
@@ -54,16 +86,17 @@
 >
 > ### ▶ DO THIS NEXT
 >
-> 1. **Isaac: squash-merge [PR #11](https://github.com/eliminated/nerdv3/pull/11)** and delete the
+> 1. **Isaac: squash-merge [PR #12](https://github.com/eliminated/nerdv3/pull/12)** and delete the
 >    branch.
-> 2. **Isaac: the three manual gates, which are the rest of P31D and cannot be delegated.**
+> 2. **Isaac: the manual gates — the whole of what is left in P31D, and undelegatable.**
 >    (a) the **visual walkthrough** — jsdom has no layout engine and the smoke cannot see; two
->    survey-budget properties (is it *usable* the instant it opens, is anything clipped) route here
->    explicitly. (b) the **one-hour wall-clock accuracy check** — a real 60-minute session with ≥1
->    pause, recorded duration within 2 s. (c) the **crash-recovery kill test** — start, pause,
->    resume, pause, kill the process, relaunch; history shows `· crashed` with duration ≈ active
->    time before the last pause. *(An unpaused kill shows ~0 s BY DESIGN — the honest lower bound,
->    not a bug.)* **Phase 1/2 parity cannot be claimed in Electron until (b) and (c) are recorded.**
+>    survey-budget properties (is the survey *usable* the instant it opens, is anything clipped)
+>    route here explicitly. (b) the **one-hour wall-clock accuracy check** — a real 60-minute
+>    session with ≥1 pause, recorded duration within 2 s. **Nothing automates this one, and Phase
+>    1/2 parity in Electron cannot be declared until it is recorded here.** (c) the **crash kill
+>    test at the keyboard** — `verify:crash` now covers the scripted form, so what is left is the
+>    part a script cannot be: a real session, killed however you like, looked at afterwards.
+>    *(An unpaused kill shows ~0 s BY DESIGN — the honest lower bound, not a bug.)*
 > 3. Then **Phase 3 — Focused mode (Tier 1)**, opening with the Focus Assist spike (R1) against
 >    Electron main-process APIs. It is also the first real producer for a main → renderer push
 >    channel, which decision C1 was shaped to accept as one call site into `invalidate()`.
