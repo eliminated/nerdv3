@@ -37,9 +37,132 @@ export function readSchemaSql(): string {
   return readFileSync(fileURLToPath(new URL('./schema.sql', import.meta.url)), 'utf8');
 }
 
-export function openDatabase(opts: { file?: string; schemaSql?: string } = {}): Database {
+/** One row of `sqlite_master`, reduced to what the freeze cares about. */
+interface SchemaObject {
+  type: string;
+  name: string;
+  sql: string;
+}
+
+/**
+ * SQLite stores the CREATE text verbatim, so two byte-different spellings of
+ * the same object would read as drift. Only whitespace is normalised — nothing
+ * that could make a real difference invisible.
+ */
+const normalise = (sql: string): string => sql.replace(/\s+/g, ' ').trim();
+
+function schemaObjects(driver: SqliteDriver): SchemaObject[] {
+  return driver
+    .prepare(
+      // `sql IS NOT NULL` drops the implicit indexes SQLite creates for UNIQUE
+      // columns: they are consequences of a table definition already being
+      // compared, and they carry no CREATE text of their own.
+      `SELECT type, name, sql FROM sqlite_master
+       WHERE name NOT LIKE 'sqlite_%' AND sql IS NOT NULL
+       ORDER BY type, name`,
+    )
+    .all<{ type: string; name: string; sql: string }>()
+    .map((r) => ({ type: r.type, name: r.name, sql: normalise(r.sql) }));
+}
+
+/**
+ * The shape a database built from THIS text has, computed rather than written
+ * down.
+ *
+ * Deriving the expectation from `schema.sql` is what makes this a live-file
+ * check rather than a restatement: the two sides are the frozen text and the
+ * bytes on the user's disk, and only the second one can drift.
+ * `schema.test.ts` holds the other half — the hand-written expectations that
+ * keep `schema.sql` itself honest against data-model.md.
+ */
+function referenceObjects(schemaSql: string): SchemaObject[] {
+  const reference = nodeSqliteDriver(':memory:');
+  try {
+    reference.exec(schemaSql);
+    return schemaObjects(reference);
+  } finally {
+    reference.close();
+  }
+}
+
+/** Refusal to open a database whose shape is not the frozen schema's. */
+export class SchemaDriftError extends Error {
+  constructor(
+    readonly differences: string[],
+    readonly file: string,
+  ) {
+    super(
+      `the database at ${file} does not match frozen schema v1:\n  ${differences.join('\n  ')}\n` +
+        `Opening it anyway risks writing against a shape this build does not understand. ` +
+        `Back the file up before changing anything; openDatabase({ allowSchemaDrift: true }) ` +
+        `reads it as-is for exactly that purpose.`,
+    );
+    this.name = 'SchemaDriftError';
+  }
+}
+
+function describeDrift(actual: SchemaObject[], expected: SchemaObject[]): string[] {
+  const key = (o: SchemaObject): string => `${o.type} ${o.name}`;
+  const byKey = new Map(expected.map((o) => [key(o), o]));
+  const seen = new Set<string>();
+  const differences: string[] = [];
+
+  for (const object of actual) {
+    const k = key(object);
+    seen.add(k);
+    const match = byKey.get(k);
+    if (match === undefined) {
+      differences.push(`unexpected ${object.type} "${object.name}"`);
+    } else if (match.sql !== object.sql) {
+      differences.push(`${object.type} "${object.name}" has a different definition`);
+    }
+  }
+  for (const object of expected) {
+    if (!seen.has(key(object))) differences.push(`missing ${object.type} "${object.name}"`);
+  }
+  // Every difference, not the first: a user handed one problem at a time fixes
+  // it, relaunches, and is refused again.
+  return differences;
+}
+
+export function openDatabase(
+  opts: { file?: string; schemaSql?: string; allowSchemaDrift?: boolean } = {},
+): Database {
   const driver = nodeSqliteDriver(opts.file ?? ':memory:');
-  driver.exec(opts.schemaSql ?? readSchemaSql());
+  const schemaSql = opts.schemaSql ?? readSchemaSql();
+
+  /*
+   * THE DRIFT CHECK, and why it reads the file BEFORE applying the schema.
+   *
+   * Every statement in schema.sql is `IF NOT EXISTS`, so applying it to a
+   * drifted database neither repairs nor reveals the drift — and it would
+   * silently recreate a dropped index, hiding the one piece of evidence that
+   * the file had been modified at all. The state that matters is the state on
+   * disk at open.
+   *
+   * An empty sqlite_master means first launch: there is nothing to compare, and
+   * refusing there would be the worst possible false positive.
+   */
+  const existing = schemaObjects(driver);
+  // An EMPTY schema declares no expectation, so there is nothing to check —
+  // `openDatabase({ file, schemaSql: '' })` means "open this file and create
+  // nothing", which is how the backup tests prove their rows came from the
+  // backup rather than from this call. Comparing a real database against an
+  // empty reference would call every one of its objects unexpected: a bug in
+  // the guard, not drift in the file. Caught by running the suite, not by
+  // reading it.
+  const declaresSchema = schemaSql.trim() !== '';
+  if (declaresSchema && existing.length > 0 && opts.allowSchemaDrift !== true) {
+    const differences = describeDrift(existing, referenceObjects(schemaSql));
+    if (differences.length > 0) {
+      // Closed before throwing: an open handle keeps a Windows file locked, so
+      // a caller that catches this could not then back the file up or move it.
+      driver.close();
+      throw new SchemaDriftError(differences, opts.file ?? ':memory:');
+    }
+  }
+
+  driver.exec(schemaSql);
 
   let depth = 0;
   return {

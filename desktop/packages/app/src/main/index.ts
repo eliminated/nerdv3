@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 
-import type { Repositories } from '@nerdyapp/core';
+import { SchemaDriftError, type Repositories } from '@nerdyapp/core';
 import { app, BrowserWindow, dialog, ipcMain } from 'electron';
 
 import { registerIpc } from './ipc.js';
@@ -41,12 +41,15 @@ export interface AppBindings {
    * happen before a window can exist, and neither of which is available at
    * module load.
    */
-  readonly open: () => {
-    repositories: Repositories;
-    close: () => void;
-    /** Present only on the product binding — the test build has nothing to back up. */
-    backupTo?: (targetPath: string) => void;
-  };
+  readonly open: () => OpenedBindings;
+}
+
+/** What a binding hands back once it has opened whatever it is backed by. */
+export interface OpenedBindings {
+  repositories: Repositories;
+  close: () => void;
+  /** Present only on the product binding — the test build has nothing to back up. */
+  backupTo?: (targetPath: string) => void;
 }
 
 const isSmoke = process.argv.includes('--smoke');
@@ -343,7 +346,38 @@ export function start(bindings: AppBindings): void {
     // Opened BEFORE the window. For the product this is where the database is
     // created and crash recovery runs; a window that could start a session
     // before recovery finished would have its own session closed as crashed.
-    const opened = bindings.open();
+    let opened: OpenedBindings;
+    try {
+      opened = bindings.open();
+    } catch (error) {
+      /*
+       * A REFUSAL MUST BE LEGIBLE, or the guard is just a crash.
+       *
+       * `openDatabase` refuses a database whose shape is not frozen schema v1
+       * (P31D). Thrown from inside this `.then`, that would otherwise become an
+       * unhandled rejection: the process dies with a stack trace on a console
+       * nobody is looking at, and the user sees the app fail to start with no
+       * idea that their data is intact and their file is merely unexpected.
+       *
+       * The message names every difference and the path, and says the file was
+       * not touched — which is the fact that decides what they do next.
+       */
+      if (error instanceof SchemaDriftError) {
+        // Logged as well as shown. `showErrorBox` is MODAL and blocks until
+        // someone clicks OK — which is right for a user and a hang for anything
+        // automated, so the log line is the only evidence a headless run gets.
+        console.error(`[nerdyapp] refusing to open the database:\n${error.message}`);
+        if (!isSmoke) {
+          dialog.showErrorBox(
+            'NerdyApp cannot open this database',
+            `${error.message}\n\nNothing has been written to the file.`,
+          );
+        }
+        app.exit(1);
+        return;
+      }
+      throw error;
+    }
     app.on('will-quit', () => {
       opened.close();
     });
