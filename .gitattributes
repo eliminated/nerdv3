@@ -1,3 +1,9 @@
 # The schema freeze artifacts must diff cleanly: no CRLF phantom changes on
 # exactly the files whose diffs reviewers must scrutinize.
 app/drift_schemas/*.json text eol=lf
+
+# Bundled fonts (P31C). Git's content detection would almost certainly classify
+# these as binary on its own, but "almost certainly" is not a guarantee worth
+# taking on a file whose CRLF-mangled form is a silently corrupt typeface — and
+# this repo has already paid for phantom CRLF changes once.
+*.ttf binary

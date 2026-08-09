@@ -1,15 +1,15 @@
+﻿# Tool-local state and secrets. NOT the instruction docs — those are tracked
+# (changed 2026-07-29): CLAUDE.md is read first by every session, and leaving it
+# untracked meant it did not survive a move between machines.
 .claude/
-claude.md
-AGENTS.md
 .superpowers/
-
 .env
-CLAUDE.md
 
 # Flutter / Dart
-app/build/
-app/.dart_tool/
-app/windows/flutter/ephemeral/
+app-flutter/build/
+app-flutter/.dart_tool/
+app-flutter/windows/flutter/ephemeral/
 *.g.dart
-app/android/local.properties
-app/android/**/GeneratedPluginRegistrant.java
+app-flutter/android/local.properties
+app-flutter/android/**/GeneratedPluginRegistrant.java
+node_modules/
