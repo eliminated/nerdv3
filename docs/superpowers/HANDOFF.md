@@ -1,6 +1,115 @@
 # Session Handoff — NerdyApp Companion (build iteration **V3** — desktop stack changed 2026-07-27)
 
-> ## ⏩ LATEST (2026-07-27, "V3-B — Electron shell, IPC, two executables" session) — READ THIS FIRST
+> ## ⏩ LATEST (2026-07-29, "P31C-1 — the `ui` package, decision C1" session) — READ THIS FIRST
+>
+> **State:** on **`feat/p31c-1-ui-shell`**, clean, **not pushed and NOT merged**. Last commit
+> **`d89aa79`**, ten commits on top of `366b3c0`. The base branch `feat/v4-electron-rewrite` is
+> unchanged; `main` is still at `d70d6a8`, deliberately.
+> **264 tests (32 app + 188 core + 44 ui), up from 207.** `npm test`, `npm run typecheck` and
+> `npm run lint` all exit 0.
+>
+> **⚠️ THIS SLICE IS MID-FLIGHT: 8 of 19 tasks done.** The plan
+> (`docs/superpowers/plans/2026-07-28-p31c-ui-package.md`) is the task list and it is authoritative —
+> **resume at Task 9.** Everything below describes a branch that is half-built on purpose, not a
+> finished slice.
+>
+> ### ⚠️ NAMING CHANGED — Isaac, 2026-07-28, and it is binding
+>
+> **The `V3-x` slice scheme is retired. Use the plan id.** This slice is **P31C**; the next is
+> **P31D**. The deferred reactivity decision the previous handoff invented as **`V3-1` does not
+> exist** — it is **decision C1**, matching P31B's B2/B4/B6/B7. Merged commit subjects
+> (`slice V3-A`, `slice V3-B`) and the branch name `feat/v4-electron-rewrite` are published history
+> and are left alone. **Older blocks in this file still say V3-C / V3-D / V3-1; read those as
+> P31C / P31D / C1.**
+>
+> ### What shipped (tasks 1–8, all committed)
+>
+> `desktop/packages/ui` — a real workspace package holding every Vue component and the renderer's
+> read state. It imports Vue and `@nerdyapp/core` **types** only, and receives a `Gateway` that the
+> preload object satisfies structurally, so the same UI runs against SQLite, against the in-memory
+> fixtures, and in a component test without knowing which. Shipped: the Modernist theme with bundled
+> Archivo · `MockStamp` · the example-data module · `AppRoot` + the sidebar shell with a notice bar ·
+> **decision C1** · `core` validators for colour/source/sourceName/note · the allowlist **10 → 13** ·
+> the **Subjects view with full CRUD**. Spec: `docs/superpowers/specs/2026-07-28-p31c-ui-package-design.md`.
+>
+> **Decision C1 — reactivity, ANSWERED** (`packages/ui/src/data/{resource,store}.ts`). Five named
+> resources (`subjects`, `archivedSubjects`, `history`, `activeSession`, keyed `sessionDetail(id)`),
+> each individually invalidatable, driven by an invalidation map that is **data** and is tested per
+> mutation by counting the reads the gateway actually receives. **No new IPC shape**: every mutation
+> today is renderer-initiated, so a push channel would ship with no producer — Phase 3's focus-loss
+> writes are one call site into the same `invalidate()`, which is what makes this not a one-way door.
+> The generation counter is the load-bearing part; **both orderings are tested, and removing the
+> check breaks ONLY the mirror one.**
+>
+> **27 probes seen red**, every restore verified byte-identical.
+>
+> ### ⚠️ FIVE FINDINGS — none of these came from reading the code
+>
+> 1. **TWO OF MY TESTS COULD NOT FAIL.** "Start reports which subject" and "edit writes to the edited
+>    row" both stayed **green** against a `SubjectsView` deliberately rewired to always act on row
+>    zero. Cause: both subjects were created on the same fixed clock, so `created_at DESC, id DESC`
+>    fell through to a UUID tie-break and the target *sometimes was* row zero. Fixed by advancing the
+>    clock per subject, creating the target BEFORE the decoy, and making each test **assert its own
+>    precondition** (`expect(which).not.toBe(0)`). Same class as V3-B's "two events of the same kind,
+>    so the tie-break was invisible".
+> 2. **`.vue` files were never linted at all.** `eslint.config.js` scoped the type-aware block to
+>    `files: ['**/*.ts']`. Probed both ways: a floating promise inside `<script setup>` is reported
+>    with the new `vue-eslint-parser` block and silently ignored without it.
+> 3. **A measured binding divergence.** The same refusal arrives as a raw `ValidationError` (`.name`)
+>    from `core` but as an `IpcError` (`.kind`) after structured clone. Reading only `kind` would have
+>    made every test see `'Error'` while production saw `'ValidationError'` — a view branching on
+>    `kind` written against the wrong string. `describeError` reads both; a test asserts the two
+>    shapes produce identical output.
+> 4. **`subjects.update` validated only the name** (pre-existing), so validation a subject passed at
+>    creation could be undone by editing it. All four fields now validated in both bindings.
+> 5. **The colour guard caught a layering slip** — the marker palette inlined in `SubjectDialog.vue`.
+>    It moved to `theme/palette.ts`, the exemption widened from one file to the theme layer, and a
+>    **second guard covers `.ts`** so the wider exemption could not quietly become a hole.
+>
+> **The pattern to expect, now three-for-three:** every source-scanning guard in this repo fires on
+> its own documentation. `ui/src/index.ts`, `app/src/shared/ipc.ts` and `MockStamp.vue` each tripped a
+> guard by *describing* what the guard forbids. That is designed behaviour — comment-stripping was
+> tried in V3-A and failed **unsafely** — so the fix is always to reword the comment, never the guard.
+>
+> ### ⚠️ HONEST STATUS — what is NOT verified
+>
+> - **The Electron app has not been built or launched this session.** The renderer still mounts the
+>   old unstyled `App.vue`; the `ui` package is **not wired in** until Task 13. `App.vue` was patched
+>   to keep compiling against the widened allowlist and nothing more.
+> - **Neither smoke has been run since the allowlist widened (Task 5).** `npm run smoke` and
+>   `npm run smoke:test` are owed and are part of Task 14.
+> - **The font/CSP risk is unresolved and untested** (spec §8 risk 1, Task 13 step 3): the window
+>   loads via `loadFile`, so the origin is `file://` and `default-src 'self'` governs `font-src`.
+>   Whether Chromium admits a sibling `file://` font asset **must be checked in the built app with
+>   output seen** — the plan gives an ordered fallback ending in "drop to the system stack and record
+>   it as a deviation rather than claim the Modernist type".
+> - **9 high-severity npm advisories**, all dev-only transitives (`brace-expansion` under eslint's
+>   `minimatch`; `js-beautify` under `@vue/test-utils`). Nothing reaches the shipped bundle; the fix
+>   is a breaking eslint 10 upgrade, deliberately not done mid-slice.
+>
+> ### ▶ DO THIS NEXT — resume P31C-1 at **Task 9**
+>
+> Work the plan in order; it carries the real code for each step.
+> **Tasks 9–12** — `StatsView` (real history + the inline detail expansion, `forgetSessionDetail` on
+> collapse) · `TodayView` + `SettingsView` (real backup) · the three fully-stamped views
+> (Schedule/Goals/Library) · `FocusBar` (the 96px tabular timer, **elapsed from
+> `ActiveSession.restore(snapshot).elapsedMs(now)` — a clock, never a counter**, and a latched End).
+> **Task 13** — wire the renderer to `AppRoot`, delete `App.vue`, **and do the font/CSP check in the
+> built app**. **Task 14** — rewrite the smoke against the new DOM, then open PR-1 and **dispatch the
+> C1 review**.
+> Then **PR-2 (tasks 15–19)** on `feat/p31c-2-session-flow`: `saveSurvey` (allowlist 13 → 14) · the
+> interaction counter **and its probe, whose two zero-assertions are the whole point** · the survey
+> dialog · the mode prompt · the eight budget tests · the smoke extension and the budget review.
+> **Do not re-litigate** the seven carried-over invariants in V3 spec §4.
+>
+> **Next-session execution (chosen this handoff, 2026-07-29):**
+> - **Mode: Hybrid** — inline by default, with a dedicated independent review on **exactly two
+>   targets**: **decision C1** (before PR-1 merges) and **the survey interaction budget** (before PR-2
+>   merges). Isaac's standing choice, confirmed again. No per-role subagent model table applies.
+> - Hybrid has now caught a real defect in **six** consecutive slices; this session it found two tests
+>   that could not fail.
+> ---
+> ## ⏪ PREVIOUS (2026-07-27, "V3-B — Electron shell, IPC, two executables" session)
 >
 > **State:** on **`feat/v4-electron-rewrite`** (the integration branch), clean, in sync with
 > `origin`. Last commit **`faad665`** — PR #7 squash-merged, branch `feat/v3b-electron-shell`
@@ -589,7 +698,9 @@ Phases (from `docs/masterplan.md` §7, as re-sliced):
   (manual verification still owed before the phase is declared done)
 - **V3 pivot — Electron rewrite** — **IN PROGRESS** (branch `feat/v4-electron-rewrite`) — stack change
   recorded, schema ported, Flutter retired to `app-flutter/`. **Phases 0–2 must be re-implemented in
-  the new stack before Phase 3 starts.**
+  the new stack before Phase 3 starts.** Rewrite slices: **P31A** (core, merged) → **P31B** (shell,
+  merged) → **P31C** (ui package + views + survey, **in progress, 8/19 tasks**) → **P31D** (parity
+  verification). *(The `V3-A…D` slice names are retired — see the naming note in the LATEST block.)*
 - **Phase 3 — Focused mode (Tier 1)** — TODO — fullscreen sessions, escapes detected and logged
 - **Phase 4 — Topics & mastery** — TODO
 - **Phase 5 — Consistency & insight** — TODO — strict streak, heatmap, analytics
@@ -599,6 +710,12 @@ Phases (from `docs/masterplan.md` §7, as re-sliced):
 - **Phase 9 — Finish** — TODO — installer, polish, `v1.0.0`
 
 ## ✅ Completed
+
+- **P31C-1 — the `ui` package (tasks 1–8 of 19)** (`9207f20`…`d89aa79`, 2026-07-29, **UNMERGED** on
+  `feat/p31c-1-ui-shell`) — full write-up in the LATEST block. The `ui` workspace package, Modernist
+  theme + bundled Archivo, `MockStamp` + example data, `AppRoot` + shell, **decision C1**, `core`
+  field validators, allowlist 10 → 13, Subjects with full CRUD. 264 tests; 27 probes red; two tests
+  found that could not fail. **The app is not yet wired to it and has not been launched.**
 
 - **Phase 2 — the signal** (`fb9da40`, 2026-07-26) — full write-up in the LATEST block. Survey
   persistence with a normally-ended guard, interruption log whose API cannot express app identity,
@@ -670,28 +787,45 @@ Phases (from `docs/masterplan.md` §7, as re-sliced):
 
 ## 🔜 Future slices (ordered)
 
-1. **V3-C — `ui` package: Modernist theme + the seven views (start here).** Ported from
-   `app-flutter/lib/features/*/presentation/` and `core/theme/modernist.dart`. Design tokens are in
-   V3 spec §4.7 and the original bundle (`NerdyApp Study Companion Design.zip`). The renderer is
-   currently one unstyled `App.vue` covering subjects, the session and history — dress it and split
-   it, do not start over.
-   **Also owns, in writing:** **decision V3-1 — reactivity.** The renderer re-queries after every
-   mutation, which was the honest answer with no views to serve; design the real one now that there
-   are. Plus the **survey dialog** and its ≤2-interaction budget counted *mechanically* from real
-   events, which needs `saveSurvey` added deliberately to the allowlist, a main handler, the
-   preload object AND the surface test together.
-   *(The `SessionController` port and its mirror-ordering race tests are DONE — V3-B, in
-   `packages/app/src/main/session-controller.ts`, with four mirror pairs.)*
-3. **V3-D — parity verification.** Re-earn the Phase 1/2 gates in Electron: the three Phase 2 exit
+1. **P31C-1, tasks 9–14 — finish the dressed shell (START HERE).** The plan
+   `docs/superpowers/plans/2026-07-28-p31c-ui-package.md` carries the real code for every step;
+   resume at **Task 9** and work in order.
+   **9** `StatsView` — real history list, each row expanding **in place** to `sessionDetail(id)`,
+   `forgetSessionDetail` on collapse, `· crashed` labelled, and an unsurveyed session saying so
+   rather than showing a zero (a `0` would later read as a real bad rating).
+   **10** `TodayView` (real "start a session" card) + `SettingsView` (real backup; a cancelled backup
+   must say *cancelled*, never claim a path).
+   **11** Schedule / Goals / Library — 100% stamped, each inside a single `MockStamp`.
+   **12** `FocusBar` — 96px tabular timer, `PAUSED`/`FOCUS` chips, distraction button showing the
+   count `logSelfReport` returns, latched End. **Elapsed always from
+   `ActiveSession.restore(snapshot).elapsedMs(now)`; import from `@nerdyapp/core/domain`, not the
+   package root, which drags `node:sqlite` into a browser bundle.**
+   **13** Wire `renderer/main.ts` to `AppRoot`, delete `App.vue`, **build and launch, and settle the
+   font/CSP question with output seen**.
+   **14** Rewrite `runSmokeFlow` against the new DOM (keep every assertion, especially *the clock
+   freezes while paused*), run both smokes against a throwaway `--nerdy-data-dir`, confirm the real
+   database gained no rows, open PR-1, **dispatch the C1 review**.
+2. **P31C-2 — the session flow** on `feat/p31c-2-session-flow`, after PR-1 merges. Tasks 15–19:
+   `saveSurvey` (allowlist 13 → 14) · the interaction counter **and its probe, whose two
+   zero-assertions are the point** (`wrapper.trigger('click')` and a direct `.value` assignment must
+   count **zero**) · `SurveyDialog` · `ModePrompt` · the flow that attaches the survey to *the session
+   that just ended* · the eight budget tests · smoke extension · **the budget review**.
+3. **P31D — parity verification.** Re-earn the Phase 1/2 gates in Electron: the three Phase 2 exit
    criteria (with the interaction budget counted mechanically), crash recovery, and the one-hour
    wall-clock accuracy check. Replace the retired drift schema guards with a
-   `schema.sql`-vs-live-database test.
-5. **Phase 3 — Focused mode (Tier 1)** — only after parity. Opens with the Focus Assist spike (R1),
+   `schema.sql`-vs-live-database test. **Isaac's manual walkthrough of the seven views belongs here** —
+   jsdom has no layout, so nothing in P31C can see whether the window looks right.
+4. **Phase 3 — Focused mode (Tier 1)** — only after parity. Opens with the Focus Assist spike (R1),
    now against Electron main-process APIs; inherits `idle_timeout` (`N` open), D2 (the ~10s
-   threshold), and the first legitimate `detail` write.
+   threshold), and the first legitimate `detail` write. **It is also the first producer that makes a
+   main → renderer push channel real** — decision C1 is shaped so that is one call site into the
+   existing `invalidate()`.
 
-**Backlog / deferred (non-blocking):** masterplan §3 decision 1 and §10 still need a row recording
-the stack change; `verify-build-isolation.mjs`'s example-data marker list is hand-maintained and
+**Backlog / deferred (non-blocking):** **C2 — whether the collapsed sidebar persists across launches**
+(one `localStorage` line, but it would be the first UI preference the app stores, and where
+preferences live is a Phase 9 question; ships unpersisted); **9 high-severity npm advisories**, all
+dev-only transitives, fixed only by a breaking eslint 10 upgrade; masterplan §3 decision 1 and §10
+still need a row recording the stack change; `verify-build-isolation.mjs`'s example-data marker list is hand-maintained and
 its chunk inclusion is order-dependent (one chunk today); `nerdyapp-test.js` retains a bare
 `import "node:sqlite"` side effect, so the demo build would refuse to boot on an Electron lacking
 it; `app.setName()` is never called, so Electron derives its own cache tree from the package name;
@@ -716,6 +850,37 @@ Hybrid execution: inline by default, dedicated independent review on schema/migr
 confirming persistence is routed to Isaac, never claimed by an agent.
 
 ## ⚠️ Gotchas / hard-won lessons
+
+**P31C / Vue + the `ui` package (2026-07-29, verified this session):**
+
+- **EVERY SOURCE-SCANNING GUARD IN THIS REPO FIRES ON ITS OWN DOCUMENTATION.** Three times this
+  session — the boundary guard on `ui/src/index.ts`, the write-confinement guard on
+  `app/src/shared/ipc.ts`, the honesty guard on `MockStamp.vue` — a comment *describing* what the
+  guard forbids read to the guard as the real thing. That is designed: comment stripping was tried in
+  V3-A and failed **unsafely**. Always reword the comment; never loosen the guard.
+- **A guard asserting an empty offender list passes vacuously if the walk finds nothing.** Add a test
+  that the walk found files. Probed: with a wrong `SRC`, all three theme guards reported ✓ and only
+  the vacuity test caught it.
+- **A fixed clock makes `ORDER BY created_at DESC, id DESC` undetermined**, so "the decoy is not row
+  zero" is not true just because you wrote the decoy second. Advance the clock, and have the test
+  **assert its own precondition** — otherwise it goes vacuous silently.
+- **`import.meta.url` is not a `file:` URL under vitest's jsdom environment** — vite serves it over
+  http and `fileURLToPath` throws "The URL must be of scheme file". Use `process.cwd()`.
+- **ESLint cannot type-check inside an SFC, and the failure reaches one file further than expected.**
+  Its TS program does not run `<script setup>` compilation, so compiler macros are unresolvable — and
+  a **`.ts` that imports a `.vue`** gets an `error`-typed binding too. The `no-unsafe-*` family is off
+  for both; `vue-tsc` is what checks SFCs, and that it still catches a real type error was probed.
+- **`no-undef` must be off for TS/`.vue`** — it has no idea what `lib` a file compiles under and
+  reports `window` in the renderer.
+- **`require-await` fires on port implementations** whose bodies are synchronous. `async` is
+  load-bearing there for the reason P31A recorded: it turns a refusal into a rejection rather than a
+  synchronous throw out of a Promise-returning function.
+- **The same refusal has two shapes.** Raw `ValidationError` (`.name`) from `core`; `IpcError`
+  (`.kind`) after structured clone. Read both, or every test sees a different kind from production.
+- **A shell probe that silently fails to apply reports a meaningless green.** Two probes this session
+  did not apply (CRLF, and HTML-entity quoting) — the harness asserted the edit applied and refused
+  to report. Always assert the edit landed, and verify the restore byte-identical; `git checkout --`
+  cannot restore an untracked file.
 
 **V3-B / Electron (2026-07-27, verified this session):**
 
