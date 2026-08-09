@@ -1,6 +1,88 @@
 # Session Handoff — NerdyApp Companion (build iteration **V3** — desktop stack changed 2026-07-27)
 
-> ## ⏩ LATEST (2026-08-09, "P31C-1 part 2 — tasks 9–14, C1 review applied" session) — READ THIS FIRST
+> ## ⏩ LATEST (2026-08-09, "P31C-2 — the survey, the mode prompt, the budget" session) — READ THIS FIRST
+>
+> **State:** on **`feat/p31c-2-session-flow`**, clean, pushed. Last commit **`ce45f3c`**, five
+> commits on top of `ab1afb2` (main). **[PR #10](https://github.com/eliminated/nerdv3/pull/10) is
+> OPEN and awaiting Isaac's squash-merge**, **CI green on both jobs** — merging is
+> permission-blocked for the agent session, deliberately.
+> **PR #9 was merged by Isaac this session, so `main` carries all of P31C-1.**
+> **305 tests (32 app + 188 core + 85 ui), up from 279.** `npm test`, `typecheck`, `lint`,
+> `verify:sqlite`, `verify:builds` all exit 0, and **both smokes PASS 14/14** — the product one on
+> a throwaway `--nerdy-data-dir`, with `%APPDATA%\com.nerdyapp\` still absent on this machine.
+>
+> **P31C IS CODE-COMPLETE**: all 19 tasks of `plans/2026-07-28-p31c-ui-package.md` are done and
+> both of its dedicated reviews have run.
+>
+> ### What shipped (tasks 15–19)
+>
+> `saveSurvey` — **the allowlist widens 13 → 14**, surface test edited first and seen red · the
+> **mechanical interaction counter** (`pointerdown` + `keydown`, document capture phase) and its
+> five-test probe · **`SurveyDialog`** (owns no store, both exits latch, Save inert without a
+> rating, document-level key handler gated on note focus) · **`ModePrompt`** (Normal/Focus/Ultra
+> disabled, copy verbatim) · **the session flow moved into `AppShell`** — `TodayView` and
+> `FocusBar` now ask rather than act, because the survey must outlive both the view that started
+> the session and the FocusBar that unmounts when it ends · **the smoke drives the whole path**
+> (14 checks) and reads the rating back out of the database.
+>
+> `core` gained **`SurveyFields`** beside `SubjectFields`: the shape crossing IPC belongs to the
+> data layer, since a preload importing presentation types would invert the layering.
+>
+> ### ⚠️ TWO DEFECTS THAT NO GREEN SUITE COULD SEE — both in already-reviewed code
+>
+> 1. **`store.saveSurvey` reported every SUCCESSFUL write as a refusal.** A `void` gateway call
+>    resolves to `undefined` on success, so the plan's own `(await run(...)) !== undefined` was
+>    false either way. It shipped in PR-1 and survived the C1 review **of that same file**, because
+>    nothing called it yet — there was no handler behind the channel. In the product the dialog
+>    would have stayed open on success and closed only on failure, exactly inverted. Fixed with
+>    `runOk()`. **Found by the first test that could reach it.**
+> 2. **CRITICAL, from the budget review: a refused survey could not be closed at any interaction
+>    cost.** The dialog's double-click latch was never released, so Save, Skip and Escape all
+>    returned on their first line while `ModalFrame`'s fixed full-window scrim covered the notice
+>    bar's own Dismiss button — **the window was bricked until restart**. "Exactly 1 to dismiss"
+>    held only because the harness always handed the dismissal test a *pristine* dialog: the one
+>    reachable state where the budget is false was the one no test entered, and the refusal test
+>    walked up to it and stopped one interaction short. **Any** rejection reaches it — an IPC
+>    failure or a locked database, not just a crashed session. Fixed with a `settle` callback the
+>    shell must call on both paths.
+>
+> **The budget review's other findings, all applied:** the budget window had **no right edge** (a
+> modal raised *after* the save costs a click no assertion could see) · the left-edge test proved
+> the dialog **exists**, not that it is **reachable** (cells behind a disclosure step would satisfy
+> it; the jsdom limit is now recorded rather than hidden) · **`user-event`'s own `paste`/`clear`
+> dispatch neither pointer nor key** — the `enterText` analogue, reachable without leaving the
+> approved driver, under-reporting against a real user by the two keydowns of Ctrl+V · the window
+> had **no `minHeight`**, so Save could fall below the dialog's fold behind a wheel the counter
+> cannot observe.
+>
+> ### Probes seen red this session (each restored, re-verified green)
+>
+> Surface test before the channel existed · the `undefined` success check · a confirmation before
+> the survey opens (left-edge test reads 2, four others fail) · a `Really skip?` step (dialog still
+> mounted) · the note focus gate removed (`expected 4 to be 2`) · counter without `keydown`, and
+> without `pointerdown` · a `saveSurvey` handler that validates and discards (smoke fails only
+> `the survey rating was persisted`) · the permanent latch (both refusal tests fail).
+>
+> ### ▶ DO THIS NEXT
+>
+> 1. **Isaac: squash-merge [PR #10](https://github.com/eliminated/nerdv3/pull/10)** and delete the
+>    branch.
+> 2. **Isaac: the visual walkthrough — still owed, and now larger.** jsdom has no layout engine and
+>    the smoke cannot see. Walk the seven views, a full session, the mode prompt and the survey.
+>    Two budget properties are explicitly NOT assertable here and route to this walk: whether the
+>    survey is *usable* the instant it opens, and whether anything is clipped.
+> 3. **P31D — parity verification.** It owes the two Phase-1/2 gates that are properties of the
+>    *product* and have never been earned in Electron: the **one-hour wall-clock accuracy check**
+>    and the **crash-recovery kill test**. Then Phase 3.
+> 4. Delete the stray empty `package-lock.json` at the repo root (deletion is permission-blocked
+>    for the agent; it is untracked and harmless meanwhile).
+>
+> **Next-session execution:** **Hybrid** — inline by default. Both P31C review targets are now
+> discharged; P31D's risk is manual verification, which cannot be delegated to a subagent at all.
+> Hybrid is **eight-for-eight**: this session it found a full-window modal the user could not
+> escape, in a suite whose whole purpose was to measure how many clicks that modal costs.
+> ---
+> ## ⏪ PREVIOUS (2026-08-09, "P31C-1 part 2 — tasks 9–14, C1 review applied" session)
 >
 > **State:** on **`feat/p31c-1-views`**, clean, pushed. Last commit **`dfea21d`**, nine commits on
 > top of `54f7ae6` (main). **[PR #9](https://github.com/eliminated/nerdv3/pull/9) is OPEN and
@@ -109,8 +191,9 @@
 > **P31D**. The deferred reactivity decision the previous handoff invented as **`V3-1` does not
 > exist** — it is **decision C1**, matching P31B's B2/B4/B6/B7. Merged commit subjects
 > (`slice V3-A`, `slice V3-B`) and the branch name `feat/v4-electron-rewrite` are published history
-> and are left alone. **Older blocks in this file still say V3-C / V3-D / V3-1; read those as
-> P31C / P31D / C1.**
+> and are left alone. **NAME-SWEEP DONE (P31C-2, plan task 19): the prose of the older blocks below
+> now reads P31C / P31D / C1 throughout, so the binding names are the searchable ones. Only commit
+> subjects and the branch name still carry the retired spelling.**
 >
 > ### What shipped (tasks 1–8, all committed)
 >
@@ -208,7 +291,7 @@
 >
 > **THE APP RUNS.** `nerdyapp.js` opens a window, creates a subject, runs a real session with
 > pause/resume, records a distraction, ends it, shows history, and the data survives a restart —
-> masterplan L3 satisfied. Unstyled: the Modernist theme and the six other views are V3-C's.
+> masterplan L3 satisfied. Unstyled: the Modernist theme and the six other views are P31C's.
 >
 > **The gating question is answered: `node:sqlite` WORKS in Electron 43.2.0** (Node 24.18.0, SQLite
 > 3.53.1, no `--experimental-sqlite`). `better-sqlite3` is not needed and `driver.ts` never changed.
@@ -264,10 +347,10 @@
 > refactor defeats; and the paths nesting test stripped a literal backslash, making it vacuous off
 > Windows.
 >
-> **▶ DO THIS NEXT — V3-C: the `ui` package, the Modernist theme, and the seven views.**
+> **▶ DO THIS NEXT — P31C: the `ui` package, the Modernist theme, and the seven views.**
 > 1. Port `app-flutter/lib/core/theme/modernist.dart` and the seven views from
 >    `app-flutter/lib/features/*/presentation/`. Tokens in V3 spec §4.7 and the design bundle.
-> 2. **Decision V3-1 — reactivity.** The renderer currently re-queries after every mutation. Design
+> 2. **Decision C1 — reactivity.** The renderer currently re-queries after every mutation. Design
 >    the real answer now that there are views to serve.
 > 3. The survey dialog and its ≤2-interaction budget, counted **mechanically** from real events.
 > 4. Widening the preload allowlist is deliberate: `saveSurvey` and the rest must be added to
@@ -276,14 +359,14 @@
 >
 > **Next-session execution (chosen this handoff, 2026-07-27):**
 > - **Mode: Hybrid** — inline by default, with a **dedicated independent review pass on the risky
->   pieces only**. Isaac's standing choice, confirmed again for V3-C. No per-role subagent model
+>   pieces only**. Isaac's standing choice, confirmed again for P31C. No per-role subagent model
 >   table applies.
-> - **V3-C's review targets** (name them when dispatching, don't review the whole slice):
+> - **P31C's review targets** (name them when dispatching, don't review the whole slice):
 >   1. **The survey interaction budget.** Phase 2's exit criterion is ≤2 interactions for the common
 >      path and 1 to dismiss, counted **mechanically from real events** — the Flutter build proved
 >      `enterText` dispatches neither a pointer nor a key event, so a hand-counted or
->      wrong-mechanism counter is worthless. This is the one V3-C deliverable with a numeric gate.
->   2. **Decision V3-1, reactivity.** It touches every view at once, and getting it wrong is a
+>      wrong-mechanism counter is worthless. This is the one P31C deliverable with a numeric gate.
+>   2. **Decision C1, reactivity.** It touches every view at once, and getting it wrong is a
 >      rewrite rather than a fix.
 > - **Why not full subagent-driven:** V2 was abandoned partly over exactly that — ~4 agent
 >   round-trips per task meant a ten-task phase implied ~7 hours with little visible progress
@@ -305,7 +388,7 @@
 >
 > **⚠️ Manual verification is NOT discharged by any of this.** The one-hour wall-clock accuracy
 > check and the crash-recovery kill test are properties of the *product* and are owed against a
-> real Electron build (V3-D). Nothing in V3-A touches them.
+> real Electron build (P31D). Nothing in V3-A touches them.
 >
 > **⚠️ NAMING CORRECTED THIS SESSION.** The previous session labelled the Electron rewrite "V4".
 > Isaac overturned that: the masterplan, the four design documents, the frozen schema v1 and the
@@ -315,7 +398,7 @@
 > now correct rather than stale. **Three numbers, deliberately distinct** (extends `CLAUDE.md`'s
 > two): build iteration **`V3`** · release version **`v0.*.*`** · plan id
 > **`P<iteration><plan><slice>`**, so this slice's plan is **P31A**. Rewrite slices are
-> **V3-A … V3-D**. The branch name `feat/v4-electron-rewrite` and the commit subjects of `b4cd16e`,
+> **V3-A … P31D**. The branch name `feat/v4-electron-rewrite` and the commit subjects of `b4cd16e`,
 > `a695f8d`, `b63d016`, `b1a1d85` still say V4 — published history, left alone; the branch dies at
 > merge.
 >
@@ -786,11 +869,13 @@ Phases (from `docs/masterplan.md` §7, as re-sliced):
   immutability tests, wall-clock accuracy (code merged; manual exit checks a+b still owed)
 - **Phase 2 — The signal** — **CODE DONE** (`fb9da40`) — survey persistence + interruption log
   (manual verification still owed before the phase is declared done)
-- **V3 pivot — Electron rewrite** — **IN PROGRESS** (branch `feat/v4-electron-rewrite`) — stack change
-  recorded, schema ported, Flutter retired to `app-flutter/`. **Phases 0–2 must be re-implemented in
-  the new stack before Phase 3 starts.** Rewrite slices: **P31A** (core, merged) → **P31B** (shell,
-  merged) → **P31C** (ui package + views + survey, **in progress, 8/19 tasks**) → **P31D** (parity
-  verification). *(The `V3-A…D` slice names are retired — see the naming note in the LATEST block.)*
+- **V3 pivot — Electron rewrite** — **IN PROGRESS**, now landing on `main` (the staging branch
+  `feat/v4-electron-rewrite` was retired when PR #8 merged) — stack change recorded, schema ported,
+  Flutter retired to `app-flutter/`. **Phases 0–2 must be re-implemented in the new stack before
+  Phase 3 starts.** Rewrite slices: **P31A** (core, merged) → **P31B** (shell, merged) → **P31C**
+  (ui package + views + survey — **code-complete, 19/19 tasks**; PR #9 merged, **PR #10 open**) →
+  **P31D** (parity verification, **next**).
+  *(The `V3-A…D` slice names are retired — see the naming note in the LATEST block.)*
 - **Phase 3 — Focused mode (Tier 1)** — TODO — fullscreen sessions, escapes detected and logged
 - **Phase 4 — Topics & mastery** — TODO
 - **Phase 5 — Consistency & insight** — TODO — strict streak, heatmap, analytics
