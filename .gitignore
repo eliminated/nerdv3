@@ -1,10 +1,9 @@
-﻿.claude/
-claude.md
-AGENTS.md
+﻿# Tool-local state and secrets. NOT the instruction docs — those are tracked
+# (changed 2026-07-29): CLAUDE.md is read first by every session, and leaving it
+# untracked meant it did not survive a move between machines.
+.claude/
 .superpowers/
-
 .env
-CLAUDE.md
 
 # Flutter / Dart
 app-flutter/build/

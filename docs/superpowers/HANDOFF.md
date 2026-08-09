@@ -773,7 +773,10 @@ Phases (from `docs/masterplan.md` §7, as re-sliced):
   before being trusted. This caught real bugs three times this project.
 - Conventional Commits; GitHub Flow, squash PRs; README edits **require** a README-changelog row;
   **three distinct numbers** — build iteration `V3` ≠ release version `v0.*.*` ≠ plan id
-  `P<iteration><plan><slice>` (this slice's plan is `P31A`); `CLAUDE.md` is git-ignored by design.
+  `P<iteration><plan><slice>`. **`CLAUDE.md` is TRACKED as of 2026-07-29** (previously git-ignored;
+  un-ignored so it survives a machine move). It is still **badly stale** — it describes a
+  pre-scaffold Flutter repo — and is owed a rewrite; `docs/masterplan.md` and the V3 spec remain
+  governing regardless.
 - **Ask the complementary question to every guard.** Probing red proves it catches the failure you
   imagined. Also ask an independent party: "how would you defeat this *without* it going red?"
   That question, and only that question, found the five live privacy bypasses in V3-A.

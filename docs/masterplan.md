@@ -482,7 +482,7 @@ Rules:
 |---|---|---|
 | README roadmap, v0.1.0 | Authentication belongs in Foundation | Contradicts [architecture.md §6](./architecture.md#6-key-decisions) decision 6. Auth is post-finish (decision 3). README roadmap rewritten in Phase 0. |
 | README roadmap ordering | Analytics at v0.5.0, Ultra-Focus at v0.6.0 | Superseded by §7. README rewritten in Phase 0. |
-| Project instructions (`CLAUDE.md`) | "No code in this repository… not yet a git repository" | Stale — a remote exists and three design documents are written. Updated in Phase 0. Note `CLAUDE.md` is git-ignored, so repo-facing decisions live here, not there. |
+| Project instructions (`CLAUDE.md`) | "No code in this repository… not yet a git repository" | Stale — a remote exists and three design documents are written. **Still stale as of 2026-07-29** and now visibly so: `CLAUDE.md` was **un-ignored and committed** (Isaac, 2026-07-29) because it is read first by every session and did not survive a move between machines. It therefore needs a rewrite for the Electron stack. This document remains governing for sequencing regardless — `CLAUDE.md` being tracked does not make it authoritative. |
 | focus-enforcement.md §4 | Windows notification suppression is ✅ supported | Downgraded to ⚠️. See R1. Corrected in Phase 0. |
 | data-model.md §5.1 | Open question: should a missing survey block qualification? | Yes, it blocks. Decision 5. |
 | data-model.md §5.2 | Suggests a grace mechanic or freeze token | Declined. Decision 5. |
@@ -511,3 +511,4 @@ Rules:
 | 1.0 | Initial masterplan — V1 post-mortem, locked decisions, migration law, routines entity, phases 0–9, risks | Claude, Isaac |
 | 1.1 | §10: recorded slice-1 schema deviations (goal_id deferral, sentinel user fields, CITEXT, §3.4 wording, CHECKs) — harden slice | Claude, Isaac |
 | 1.2 | Phase 2 design pass: `idle_timeout` → Phase 3, session-detail screen + D5 → Phase 5, decision 8's 90-day purge → Phase 8 (previously owned by no phase); §9 gains D5; §10 gains four rows; Phase 5 gains the `end_reason` constraint on `avg_focus_rating` | Claude, Isaac |
+| 1.3 | §10: `CLAUDE.md` is no longer git-ignored (Isaac, 2026-07-29) — it is tracked so it survives a machine move, and its Flutter-era content is now visibly stale and owed a rewrite | Claude, Isaac |
