@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 
+import type { SubjectRow } from '@nerdyapp/core';
+
 import { useStore } from '../data/store.js';
 import { dateLine } from '../data/format.js';
 import {
@@ -22,6 +24,7 @@ import MockStamp from '../shell/MockStamp.vue';
  */
 
 const store = useStore();
+const emit = defineEmits<{ start: [subject: SubjectRow] }>();
 
 const chosenId = ref<string | null>(null);
 
@@ -40,9 +43,17 @@ const effective = computed(() => {
   return list.some((s) => s.id === chosenId.value) ? chosenId.value : list[0]!.id;
 });
 
-async function start(): Promise<void> {
+/**
+ * Asks the shell to start, rather than starting.
+ *
+ * The mode is a per-session choice, so the prompt has to come first — and the
+ * shell owns the flow because the survey at the far end must outlive whichever
+ * view began it.
+ */
+function start(): void {
   const id = effective.value;
-  if (id !== null) await store.startSession(id);
+  const subject = subjects.value?.find((s) => s.id === id);
+  if (subject !== undefined) emit('start', subject);
 }
 
 const today = dateLine(new Date()).toUpperCase();

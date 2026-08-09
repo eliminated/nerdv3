@@ -5,6 +5,8 @@ import type { SubjectRow } from '@nerdyapp/core';
 
 import { useStore } from '../data/store.js';
 import FocusBar from '../session/FocusBar.vue';
+import ModePrompt from '../session/ModePrompt.vue';
+import SurveyDialog, { type SurveyResult } from '../session/SurveyDialog.vue';
 import MockStamp from './MockStamp.vue';
 import GoalsView from '../views/GoalsView.vue';
 import LibraryView from '../views/LibraryView.vue';
@@ -72,9 +74,57 @@ const inSession = computed(
     store.activeSession.state.value.value !== null,
 );
 
-/** Subjects' per-card Start button. The mode prompt arrives with PR-2. */
-async function startFor(subject: SubjectRow): Promise<void> {
-  await store.startSession(subject.id);
+/**
+ * THE SESSION FLOW LIVES HERE, not in a view.
+ *
+ * Both Today and Subjects start sessions, and the survey has to outlive
+ * whichever one did — and outlive FocusBar, which unmounts the moment the
+ * session ends. The shell is the only thing that spans all of that.
+ */
+const pendingSubject = ref<{ id: string; name: string } | null>(null);
+const surveyFor = ref<string | null>(null);
+
+/** A view asked to start a session; the mode is asked before anything is written. */
+function requestStart(subject: SubjectRow): void {
+  pendingSubject.value = { id: subject.id, name: subject.name };
+}
+
+async function chooseMode(mode: 'plain' | 'focused'): Promise<void> {
+  // Captured and cleared BEFORE the await, so a second choose cannot land on a
+  // subject the shell has already moved past.
+  const subject = pendingSubject.value;
+  pendingSubject.value = null;
+  if (subject === null) return;
+  await store.startSession(subject.id, mode);
+}
+
+async function endSession(): Promise<void> {
+  // CAPTURED BEFORE THE END, because ending clears the controller's session and
+  // the survey must attach to THIS session — not to whatever history calls
+  // newest, which after a crash-recovered decoy is a different row entirely.
+  const state = store.activeSession.state.value;
+  const sessionId = state.status === 'ready' ? (state.value?.id ?? null) : null;
+  await store.endSession();
+  if (sessionId !== null) surveyFor.value = sessionId;
+}
+
+async function submitSurvey(result: SurveyResult): Promise<void> {
+  const sessionId = surveyFor.value;
+  if (sessionId === null) return;
+  const wrote = await store.saveSurvey({ sessionId, ...result });
+  // Closed only on success: a refusal must leave the dialog up with the notice
+  // showing, or the user walks away believing a rating was kept that was not.
+  if (wrote) surveyFor.value = null;
+}
+
+/**
+ * Skip writes NOTHING — by design, no row.
+ *
+ * A skipped survey means the day does not qualify (masterplan decision 5), and
+ * a neutral-3.0 sentinel row is exactly what that decision refuses.
+ */
+function skipSurvey(): void {
+  surveyFor.value = null;
 }
 </script>
 
@@ -138,11 +188,20 @@ async function startFor(subject: SubjectRow): Promise<void> {
             Dismiss
           </button>
         </div>
-        <component :is="current.view" @start="startFor" />
+        <component :is="current.view" @start="requestStart" />
       </main>
     </div>
 
-    <FocusBar v-if="inSession" />
+    <FocusBar v-if="inSession" @end="endSession" />
+
+    <ModePrompt
+      v-if="pendingSubject !== null"
+      :subject-name="pendingSubject.name"
+      @choose="chooseMode"
+      @cancel="pendingSubject = null"
+    />
+
+    <SurveyDialog v-if="surveyFor !== null" @save="submitSurvey" @skip="skipSurvey" />
 
     <footer class="status">
       <span class="status-left">Local vault · offline</span>
