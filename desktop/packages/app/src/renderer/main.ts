@@ -1,14 +1,18 @@
 import { createApp } from 'vue';
 
-import App from './App.vue';
+import { AppRoot } from '@nerdyapp/ui';
+import '@nerdyapp/ui/theme.css';
 
+/**
+ * The renderer is three lines on purpose. Every component, and all of the read
+ * state, lives in `@nerdyapp/ui`, which imports no Electron and never reads
+ * the preload global — that object is handed IN, here, as a `Gateway`
+ * (V3 spec §5). That is what lets the test executable, and every component
+ * test, run the same UI against a different binding.
+ */
 // ESLint's TypeScript parser cannot resolve a `.vue` single-file component, so
-// the import lands as `error`-typed and every type-aware rule downstream reports
-// it as unsafe. The type checking is real and does happen — `npm run typecheck`
-// runs vue-tsc, which parses SFCs natively and checks INSIDE them.
-//
-// The alternative, a global `declare module '*.vue'` shim, would silence this by
-// typing every component as `any` — which is worse, because it would also
-// silence vue-tsc for the seven views V3-C is about to add.
+// `AppRoot` lands as `error`-typed and the props argument reads as unsafe. The
+// type checking is real and does happen — `npm run typecheck` runs vue-tsc,
+// which parses SFCs natively and checks inside them.
 // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-createApp(App).mount('#app');
+createApp(AppRoot, { gateway: window.nerdy }).mount('#app');

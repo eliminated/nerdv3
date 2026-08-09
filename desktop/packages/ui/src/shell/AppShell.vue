@@ -1,7 +1,10 @@
 <script setup lang="ts">
-import { computed, ref, type Component } from 'vue';
+import { computed, onMounted, ref, type Component } from 'vue';
+
+import type { SubjectRow } from '@nerdyapp/core';
 
 import { useStore } from '../data/store.js';
+import FocusBar from '../session/FocusBar.vue';
 import MockStamp from './MockStamp.vue';
 import GoalsView from '../views/GoalsView.vue';
 import LibraryView from '../views/LibraryView.vue';
@@ -53,6 +56,26 @@ const active = ref(0);
 const expanded = ref(true);
 
 const current = computed(() => DESTINATIONS[active.value] ?? DESTINATIONS[0]!);
+
+/**
+ * The shell owns the ensure: FocusBar only renders once the resource is ready
+ * and non-null, so something outside the overlay has to ask the question. This
+ * is also what restores a live session into view after an app restart.
+ */
+onMounted(() => {
+  void store.activeSession.ensure();
+});
+
+const inSession = computed(
+  () =>
+    store.activeSession.state.value.status === 'ready' &&
+    store.activeSession.state.value.value !== null,
+);
+
+/** Subjects' per-card Start button. The mode prompt arrives with PR-2. */
+async function startFor(subject: SubjectRow): Promise<void> {
+  await store.startSession(subject.id);
+}
 </script>
 
 <template>
@@ -115,9 +138,11 @@ const current = computed(() => DESTINATIONS[active.value] ?? DESTINATIONS[0]!);
             Dismiss
           </button>
         </div>
-        <component :is="current.view" />
+        <component :is="current.view" @start="startFor" />
       </main>
     </div>
+
+    <FocusBar v-if="inSession" />
 
     <footer class="status">
       <span class="status-left">Local vault · offline</span>

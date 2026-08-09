@@ -181,3 +181,45 @@ test('an error is cleared by a later successful load', async () => {
   await r.reload();
   expect(r.state.value).toEqual({ status: 'ready', value: 42 });
 });
+
+test('a live resource keeps its last value while revalidating', async () => {
+  // C1 review finding 1: flipping ready → loading on invalidate made every
+  // mutation a visible blank, and unmounted FocusBar mid-session on every
+  // pause/resume (AppShell gates the overlay on `ready`). Fails if run()
+  // clears the ready state before the fresh load settles.
+  const gates = [deferred<number>(), deferred<number>()];
+  let n = 0;
+  const r = createResource(async () => gates[n++]!.promise);
+  const first = r.ensure();
+  gates[0]!.resolve(1);
+  await first;
+
+  r.invalidate();
+  expect(r.state.value).toEqual({ status: 'ready', value: 1 });
+
+  gates[1]!.resolve(2);
+  await r.ensure();
+  expect(r.state.value).toEqual({ status: 'ready', value: 2 });
+});
+
+test('invalidating a resource stuck on a failed FIRST load retries it', async () => {
+  // C1 review finding 3: this was a silent no-op (everLoaded false, nothing in
+  // flight), so a mounted view sat on a stale error after a mutation fixed the
+  // world, until a manual Retry. Fails if the error branch is dropped from
+  // invalidate().
+  let n = 0;
+  const r = createResource(async () => {
+    n++;
+    if (n === 1) throw new Error('nope');
+    return n;
+  });
+  await r.ensure();
+  expect(r.state.value.status).toBe('error');
+
+  // No ensure() after this point: a mounted view only ensures on mount, so
+  // the reload must come from invalidate() itself — asserting through ensure()
+  // would pass against the old code, whose stale flag made ensure() retry.
+  r.invalidate();
+  await flush();
+  expect(r.state.value).toEqual({ status: 'ready', value: 2 });
+});

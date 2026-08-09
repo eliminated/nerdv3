@@ -138,17 +138,43 @@ function hardenNavigation(): void {
  * substitutes for pulling the power on a running process.
  */
 async function runSmokeFlow(win: BrowserWindow): Promise<boolean> {
-  const js = (expr: string): Promise<unknown> => win.webContents.executeJavaScript(expr);
-  const settle = async (): Promise<void> => {
-    await new Promise((r) => setTimeout(r, 250));
+  const failures: string[] = [];
+
+  // A rejected executeJavaScript (a selector that does not exist yet, a thrown
+  // handler) must FAIL the smoke, not hang it: the pre-rewrite flow left the
+  // rejection unhandled, and the app sat open forever with nothing printed.
+  const js = async (expr: string): Promise<unknown> => {
+    try {
+      return await win.webContents.executeJavaScript(expr);
+    } catch (error) {
+      failures.push(`script failed: ${String(error)} — in: ${expr.replace(/\s+/g, ' ').slice(0, 100)}`);
+      return undefined;
+    }
   };
-  const text = async (): Promise<string> => (await js('document.body.innerText')) as string;
+  const wait = async (ms: number): Promise<void> => {
+    await new Promise((r) => setTimeout(r, ms));
+  };
+  const settle = async (): Promise<void> => {
+    await wait(250);
+  };
+  const text = async (): Promise<string> => ((await js('document.body.innerText')) ?? '') as string;
   const click = async (testId: string): Promise<void> => {
     await js(`document.querySelector('[data-testid="${testId}"]').click()`);
     await settle();
   };
+  /** Polls for a testid so an async re-render cannot race the next step. */
+  const waitFor = async (testId: string, timeoutMs = 5000): Promise<boolean> => {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      const present = (await js(
+        `document.querySelector('[data-testid="${testId}"]') !== null`,
+      )) as boolean;
+      if (present) return true;
+      if (Date.now() > deadline) return false;
+      await wait(100);
+    }
+  };
 
-  const failures: string[] = [];
   const check = (name: string, ok: boolean, saw: string): void => {
     if (!ok) failures.push(`${name} — saw: ${saw.replace(/\s+/g, ' ').slice(0, 160)}`);
     console.log(`  ${ok ? 'PASS' : 'FAIL'}  ${name}`);
@@ -157,62 +183,92 @@ async function runSmokeFlow(win: BrowserWindow): Promise<boolean> {
   console.log('=== SMOKE FLOW ===');
   const name = `Smoke ${String(Date.now())}`;
 
+  // The Modernist type must actually load in the artefact (spec §8 risk 1) —
+  // the source can say Archivo all it likes; only the built app knows whether
+  // the CSP admits the font files.
+  const fonts = (await js(
+    `document.fonts.ready.then(() => document.fonts.check('800 34px Archivo') && document.fonts.check('400 13px Archivo'))`,
+  )) as boolean;
+  check('the Archivo faces load under the CSP', fonts, String(fonts));
+
+  // 1. Create a subject through the real dialog.
+  await click('nav-subjects');
+  await waitFor('new-subject');
+  await click('new-subject');
+  await waitFor('subject-name');
   await js(
     `(() => { const i = document.querySelector('[data-testid="subject-name"]');
       i.value = ${JSON.stringify(name)};
       i.dispatchEvent(new Event('input', { bubbles: true })); })()`,
   );
-  await click('create-subject');
+  await click('subject-submit');
   check('a subject can be created', (await text()).includes(name), await text());
 
-  await click(`start-${name}`);
+  // 2. Start it from Today. A <select> needs input AND change to reach v-model.
+  await click('nav-today');
+  await waitFor('today-subject');
+  // Select OUR subject by its label, not by position: the test build's fixture
+  // binding seeds example subjects, so "the last option" is the oldest seed —
+  // the first run of this flow started a seeded subject and then failed to find
+  // its own name in history.
+  await js(`(() => { const s = document.querySelector('[data-testid="today-subject"]');
+    s.value = [...s.options].find((o) => o.text === ${JSON.stringify(name)}).value;
+    s.dispatchEvent(new Event('input', { bubbles: true }));
+    s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await click('today-start');
+  await waitFor('focus-timer');
   check('a session starts', (await text()).includes('00:00:0'), await text());
 
   const elapsedNow = async (): Promise<string> =>
-    (await js('document.querySelector(\'[data-testid="elapsed"]\').innerText')) as string;
-  const wait = async (ms: number): Promise<void> => {
-    await new Promise((r) => setTimeout(r, ms));
-  };
+    ((await js('document.querySelector(\'[data-testid="focus-timer"]\').innerText')) ?? '') as string;
 
-  // The clock must actually ADVANCE. Without this the whole flow passes with
-  // `elapsed` hard-coded to zero — probed, and it did — because a sub-second
+  // 3. The clock must actually ADVANCE. Without this the whole flow passes with
+  // elapsed hard-coded to zero — probed, and it did — because a sub-second
   // smoke displays 00:00:00 either way.
   await wait(1300);
   check('the elapsed time advances', /00:00:0[1-9]/.test(await elapsedNow()), await elapsedNow());
 
-  await click('toggle-pause');
-  check('the session pauses', (await text()).includes('(paused)'), await text());
-
-  // ...and must FREEZE while paused. This is the assertion a tick counter
+  // 4. ...and must FREEZE while paused. This is the assertion a tick counter
   // cannot satisfy, which is the regression architecture.md §3.4 forbids.
+  await click('toggle-pause');
+  check('the session pauses', (await text()).includes('PAUSED'), await text());
   const frozenAt = await elapsedNow();
   await wait(1300);
   check('the elapsed time freezes while paused', (await elapsedNow()) === frozenAt, await elapsedNow());
 
+  // 5. Resume.
   await click('toggle-pause');
-  check('the session resumes', !(await text()).includes('(paused)'), await text());
+  check('the session resumes', !(await text()).includes('PAUSED'), await text());
 
+  // 6. The distraction button must show the count it got back — stronger than
+  // the old "no Error appeared", which left the button free to record nothing.
   await click('self-report');
-  check('a distraction is recorded without error', !(await text()).includes('Error'), await text());
+  const countText = ((await js(
+    `document.querySelector('[data-testid="self-report-count"]')?.innerText ?? ''`,
+  )) ?? '') as string;
+  check('the distraction count reads ×1', countText.includes('×1'), countText);
 
+  // 7. End, then read history in Stats.
   await click('end');
+  await click('nav-stats');
+  await waitFor('history-row');
   const after = await text();
   check('the session appears in history', after.includes(name), after);
-  check('no session is running afterwards', after.includes('No session running.'), after);
-
-  // The interruption count, read back through the Details expansion. Asserting
-  // only "no Error appeared" left the Distracted button free to record nothing:
-  // replacing the handler with `() => Promise.resolve()` kept every unit test,
-  // both smokes, typecheck and lint green. This is the Phase 2 R3 signal, so it
-  // needs a check that can see it.
-  await js(
-    `document.querySelectorAll('[data-testid="history-row"] button')[0].click()`,
+  check(
+    'no timer is on screen afterwards',
+    (await js('document.querySelector(\'[data-testid="focus-timer"]\') === null')) as boolean,
+    after,
   );
-  await settle();
-  const detail = await text();
+
+  // 8. The inline detail: one Paused and one Distraction, from the real log.
+  await click('history-row');
+  await waitFor('detail');
+  const detail = ((await js(
+    `document.querySelector('[data-testid="detail"]')?.innerText ?? ''`,
+  )) ?? '') as string;
   check(
     'the pause and the distraction were both recorded',
-    detail.includes('2 interruption(s)'),
+    detail.includes('Paused') && detail.includes('Distraction'),
     detail,
   );
 

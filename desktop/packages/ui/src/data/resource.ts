@@ -88,7 +88,11 @@ export function createResource<T>(load: () => Promise<T>): Resource<T> {
 
   async function run(): Promise<void> {
     const mine = ++generation;
-    state.value = { status: 'loading' };
+    // Revalidation keeps the last good value on screen. Flipping a ready
+    // resource to `loading` here made every invalidation a visible blank —
+    // and unmounted FocusBar mid-session on every pause/resume, because
+    // AppShell gates the overlay on `ready` (C1 review, finding 1).
+    if (state.value.status !== 'ready') state.value = { status: 'loading' };
     try {
       const value = await load();
       // A newer run started while this one was in flight, so this answer is
@@ -128,7 +132,12 @@ export function createResource<T>(load: () => Promise<T>): Resource<T> {
     reload,
     invalidate(): void {
       stale = true;
-      if (everLoaded || inFlight !== null) void reload();
+      // The error branch: a resource whose ONLY load failed has never loaded,
+      // but a mounted view is still showing that error — without it, a
+      // mutation that fixed the world left the view stuck on a stale error
+      // until a manual Retry (C1 review, finding 3). Bounded by mutations, so
+      // it cannot spin the way an ensure()-retry would.
+      if (everLoaded || inFlight !== null || state.value.status === 'error') void reload();
     },
   };
 }
