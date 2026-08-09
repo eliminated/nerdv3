@@ -53,15 +53,24 @@ test('createSubject invalidates the active subject list only', async () => {
   await store.createSubject({ name: 'Physics', color: null, source: 'self', sourceName: null });
   await flush();
   expect(reloads(fake.calls)).toEqual(['listSubjects:false']);
+  // The reload must land AFTER the commit (C1 review, finding 2): counting
+  // calls alone stayed green with `invalidate()` moved before `await work()`,
+  // while the resource settled on a list without the new subject.
+  expect(store.subjects.state.value).toEqual({
+    status: 'ready',
+    value: [expect.objectContaining({ name: 'Physics' }) as unknown],
+  });
 });
 
 test('updateSubject also invalidates history, because history renders the NAME', async () => {
   // THE non-obvious row. Fails if `history` is dropped from updateSubject:
   // renaming a subject would leave every history row showing the old name
   // until something unrelated happened to reload it.
-  await warmed();
   const id = await aSubject();
-  fake.calls.length = 0;
+  // An ended session, so history has a row that renders the name.
+  await store.startSession(id);
+  await store.endSession();
+  await warmed();
 
   await store.updateSubject(id, {
     name: 'Physics II',
@@ -76,6 +85,13 @@ test('updateSubject also invalidates history, because history renders the NAME',
     'listSubjects:false',
     'listSubjects:true',
   ]);
+  // The reloaded history must CARRY the rename (C1 review, finding 2): no
+  // other test renders history after updateSubject, so a reload that read
+  // pre-commit data passed the whole suite while Stats kept the old name.
+  expect(store.history.state.value).toEqual({
+    status: 'ready',
+    value: [expect.objectContaining({ subjectName: 'Physics II' }) as unknown],
+  });
 });
 
 test('setSubjectArchived invalidates both subject lists and not history', async () => {
