@@ -162,6 +162,61 @@ test('logSelfReport invalidates nothing and returns the new count', async () => 
   expect(reloads(fake.calls)).toEqual([]);
 });
 
+test('saveSurvey invalidates that session detail and NOT history', async () => {
+  // Deferred from the C1 task until the channel existed (plan task 15 step 3).
+  // No history column shows survey state, so reloading it here would be cargo
+  // cult. Fails if the row is widened, or if the wrong session's detail is
+  // invalidated — which is what a flow that looked the id up from history
+  // after ending would produce.
+  const id = await aSubject();
+  await store.startSession(id);
+  await store.endSession();
+  const sessionId = fake.repos.store.sessions[0]!.id;
+  await store.sessionDetail(sessionId).ensure();
+  await warmed();
+
+  const ok = await store.saveSurvey({
+    sessionId,
+    focusRating: 4,
+    comprehensionRating: null,
+    difficultyRating: null,
+    note: null,
+  });
+  await flush();
+
+  expect(ok).toBe(true);
+  expect(reloads(fake.calls)).toEqual([`loadSessionDetail:${sessionId}`]);
+  // And the reload CARRIED the write (C1 review, finding 2): counting the call
+  // alone would stay green against a reload that read before the commit.
+  expect(store.sessionDetail(sessionId).state.value).toEqual({
+    status: 'ready',
+    value: expect.objectContaining({ hasSurvey: true, focusRating: 4 }) as unknown,
+  });
+});
+
+test('a survey refused by core reports failure and writes nothing', async () => {
+  // A crashed session can never be surveyed (data-model.md §5.1) — its rating
+  // would drag a qualified day below Phase 5's threshold on a session the user
+  // never really finished. Fails if the store reports success on a rejection:
+  // the dialog would close and the user would believe the rating was kept.
+  const id = await aSubject();
+  await store.startSession(id);
+  const sessionId = fake.repos.store.sessions[0]!.id;
+  await fake.repos.sessions.recoverCrashedSessions();
+
+  const ok = await store.saveSurvey({
+    sessionId,
+    focusRating: 4,
+    comprehensionRating: null,
+    difficultyRating: null,
+    note: null,
+  });
+
+  expect(ok).toBe(false);
+  expect(store.notice.value?.kind).toBe('DomainStateError');
+  expect(fake.repos.store.surveys).toEqual([]);
+});
+
 test('a failing mutation sets the notice, invalidates nothing, and does not throw', async () => {
   // `normaliseSubjectName` refuses whitespace. Fails if the store lets the
   // rejection escape — which becomes an unhandled rejection in the app and a

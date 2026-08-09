@@ -149,6 +149,27 @@ export interface InterruptionRepository {
   countSelfReports(sessionId: string): Promise<number>;
 }
 
+/**
+ * Everything the survey dialog collects.
+ *
+ * Named in the DATA layer for the same reason as `SubjectFields`: this is the
+ * shape that crosses the IPC boundary, so the preload's argument type must come
+ * from here. A preload importing its types from the presentation package would
+ * invert the dependency the layering exists to enforce — and `ui` is not on the
+ * preload's bundle path at all.
+ *
+ * Nullable rather than optional, matching the columns: the boundary turns a
+ * missing field into `undefined`, and the repository already treats both as
+ * "no rating given".
+ */
+export interface SurveyFields {
+  sessionId: string;
+  focusRating: number;
+  comprehensionRating: number | null;
+  difficultyRating: number | null;
+  note: string | null;
+}
+
 export interface SurveyRepository {
   /**
    * Insert-only. `focusRating` is mandatory 1–5; the optional ratings are 1–5

@@ -35,6 +35,14 @@
  * The guarantee above is therefore unchanged: no channel here can put app
  * identity into the event log.
  *
+ * P31C-2 WIDENED IT AGAIN, THIRTEEN TO FOURTEEN, for `saveSurvey`. It carries
+ * the second free-text field to cross this boundary — the survey note the user
+ * types — and the same reasoning applies: it is bounded in `rules.ts` and it
+ * lands in the survey table, which is not the event log. What would breach the
+ * line is a channel that lets the renderer NAME an event; this one cannot, and
+ * `saveSurvey` refuses any session that did not end normally, at the data
+ * layer, so the dialog cannot talk core into a row.
+ *
  * (That last sentence names no table, deliberately. The write-confinement
  * guard scans raw source, so a comment quoting the table name reads to it as a
  * real reach — it fires on false positives by design, because a guard that
@@ -50,6 +58,7 @@ export const CHANNELS = [
   'listSubjects',
   'loadSessionDetail',
   'logSelfReport',
+  'saveSurvey',
   'setSubjectArchived',
   'startSession',
   'togglePause',

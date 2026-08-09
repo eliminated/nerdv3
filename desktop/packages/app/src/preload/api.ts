@@ -4,6 +4,7 @@ import type {
   SessionDetailView,
   SubjectFields,
   SubjectRow,
+  SurveyFields,
 } from '@nerdyapp/core';
 
 import { channelName, type Channel, type IpcResult } from '../shared/ipc.js';
@@ -64,6 +65,11 @@ export function createApi(invoke: Invoke) {
     listHistory: (): Promise<HistoryEntry[]> => call('listHistory'),
     loadSessionDetail: (sessionId: string): Promise<SessionDetailView> =>
       call('loadSessionDetail', sessionId),
+    /**
+     * The ratings and the note. Carries free text, and says so — but it names a
+     * SESSION, never an event kind, so the privacy line is untouched.
+     */
+    saveSurvey: (draft: SurveyFields): Promise<void> => call('saveSurvey', draft),
   };
 }
 
