@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 
-import { SUBJECT_SOURCES, type SubjectRow } from '@nerdyapp/core';
+// `SUBJECT_SOURCES` is a runtime value, so it comes from `/rules` — the
+// package root would drag the SQLite driver into the renderer bundle.
+import { SUBJECT_SOURCES } from '@nerdyapp/core/rules';
+import type { SubjectRow } from '@nerdyapp/core';
 
 import type { SubjectDraft } from '../data/gateway.js';
 import { MARKER_PALETTE } from '../theme/palette.js';

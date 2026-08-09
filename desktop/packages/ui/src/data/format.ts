@@ -1,4 +1,7 @@
-import { KIND_MANUAL_PAUSE, KIND_SELF_REPORTED } from '@nerdyapp/core';
+// From `/rules`, not the package root: these are RUNTIME values, and the root
+// export drags the SQLite driver — and with it `node:sqlite` — into a browser
+// bundle. Same reasoning as FocusBar's `/domain` import (plan P31C task 12).
+import { KIND_MANUAL_PAUSE, KIND_SELF_REPORTED } from '@nerdyapp/core/rules';
 
 /**
  * Display helpers, in one module so no view invents its own formatting.
