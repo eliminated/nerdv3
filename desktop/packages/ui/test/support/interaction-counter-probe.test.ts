@@ -47,9 +47,9 @@ test('a real click counts exactly one, not two', async () => {
   counter = new InteractionCounter();
   counter.attach();
 
-  await user.click(wrapper.find('[data-testid="b"]').element as HTMLElement);
+  await user.click(wrapper.find('[data-testid="b"]').element);
   expect(counter.count).toBe(1);
-  await user.click(wrapper.find('[data-testid="b"]').element as HTMLElement);
+  await user.click(wrapper.find('[data-testid="b"]').element);
   expect(counter.count).toBe(2);
 });
 
