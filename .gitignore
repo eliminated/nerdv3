@@ -13,3 +13,6 @@ app-flutter/windows/flutter/ephemeral/
 app-flutter/android/local.properties
 app-flutter/android/**/GeneratedPluginRegistrant.java
 node_modules/
+
+# Verification-run logs (npm test > test.log etc.) are working artefacts, never tracked
+*.log
