@@ -1,6 +1,80 @@
 # Session Handoff — NerdyApp Companion (build iteration **V3** — desktop stack changed 2026-07-27)
 
-> ## ⏩ LATEST (2026-08-09, "P31C-2 — the survey, the mode prompt, the budget" session) — READ THIS FIRST
+> ## ⏩ LATEST (2026-08-09, "P31D begins — the schema-drift guard" session) — READ THIS FIRST
+>
+> **State:** on **`feat/p31d-schema-drift-guard`**, clean, pushed. One commit (**`f966dc7`**) on
+> top of `19a3e9a`. **[PR #11](https://github.com/eliminated/nerdv3/pull/11) is OPEN**, **CI green
+> on both jobs**, awaiting Isaac's squash-merge (merging is permission-blocked for the agent).
+> **PRs #9 AND #10 were merged by Isaac this session, so `main` carries the whole of P31C.**
+> **306 tests (32 app + 199 core + 85 ui).** All six gates exit 0; both smokes PASS 14/14.
+>
+> ### What shipped: the live-database half of the schema freeze
+>
+> `openDatabase` now **refuses a database whose shape is not frozen schema v1**. `schema.test.ts`
+> only ever guarded a database the process had just built from `schema.sql`; every statement in
+> that file is `IF NOT EXISTS`, so a drifted file on a user's disk was **neither repaired nor
+> reported** and kept working until one query silently did not. This is what the retired drift
+> guards covered in the Flutter build, and what V3-A's schema test names in its own header as owed.
+>
+> Two decisions worth knowing before touching it:
+> - **The expectation is derived, not written down** — a reference database is built in memory from
+>   the same `schema.sql`, so the two sides are the frozen text and the bytes on disk, and only the
+>   second can drift. The hand-written half stays in `schema.test.ts`.
+> - **It reads `sqlite_master` BEFORE applying the schema, and that ordering is load-bearing** —
+>   applying first would recreate a dropped index and destroy the only evidence the file had been
+>   modified. Probed: moving the `exec` earlier fails three tests.
+>
+> Refused: added column · added table · dropped index · a planted **TRIGGER or VIEW** — the last
+> two matter beyond tidiness, because a trigger can write a table from inside the database and a
+> view lets a reader select the event log without ever naming it, and **no source scan can see
+> either**. Every difference is named, not just the first; the handle is closed before throwing so
+> the file can still be backed up. `allowSchemaDrift: true` is the explicit waiver, a named
+> argument at the call site rather than an env var.
+>
+> ### ⚠️ Three findings
+>
+> 1. **Running the suite found the guard had broken the backup-restore path.** Those tests open
+>    with `schemaSql: ''` deliberately, to prove their rows came from the backup. An empty schema
+>    declares **no expectation**, so comparing against it called all seven tables "unexpected" — a
+>    bug in the guard, not drift in the file. Exempted, with its own test.
+> 2. **A refusal at startup would have been an unhandled rejection** inside
+>    `app.whenReady().then(...)` — the process dying with a stack trace on a console nobody reads.
+>    Now caught, **logged AND** shown via `showErrorBox`, then exit 1. Logged as well as shown
+>    because `showErrorBox` is **modal and blocks anything headless**, so the log line is the only
+>    evidence a scripted run gets.
+> 3. **The verification harness was wrong before the guard was.** `--nerdy-data-dir` sets the
+>    appData **root**, so the database lives at `<dir>/com.nerdyapp/nerdyapp-v3/nerdyapp.db`.
+>    Planting the drifted file at the top of the directory meant the app never saw it and created a
+>    fresh one — **which looked exactly like a guard that does not fire**. Record this: the first
+>    run of that harness reported a passing smoke and nearly bought a false negative.
+>
+> **Verified IN THE BUILT PRODUCT against a real file on disk:** added table → exit 1, `unexpected
+> table "scratch"` · added column → exit 1, `table "subjects" has a different definition` ·
+> unmutated → exit 0, smoke passes. File untouched in every case.
+>
+> ### ▶ DO THIS NEXT
+>
+> 1. **Isaac: squash-merge [PR #11](https://github.com/eliminated/nerdv3/pull/11)** and delete the
+>    branch.
+> 2. **Isaac: the three manual gates, which are the rest of P31D and cannot be delegated.**
+>    (a) the **visual walkthrough** — jsdom has no layout engine and the smoke cannot see; two
+>    survey-budget properties (is it *usable* the instant it opens, is anything clipped) route here
+>    explicitly. (b) the **one-hour wall-clock accuracy check** — a real 60-minute session with ≥1
+>    pause, recorded duration within 2 s. (c) the **crash-recovery kill test** — start, pause,
+>    resume, pause, kill the process, relaunch; history shows `· crashed` with duration ≈ active
+>    time before the last pause. *(An unpaused kill shows ~0 s BY DESIGN — the honest lower bound,
+>    not a bug.)* **Phase 1/2 parity cannot be claimed in Electron until (b) and (c) are recorded.**
+> 3. Then **Phase 3 — Focused mode (Tier 1)**, opening with the Focus Assist spike (R1) against
+>    Electron main-process APIs. It is also the first real producer for a main → renderer push
+>    channel, which decision C1 was shaped to accept as one call site into `invalidate()`.
+> 4. Delete the stray empty `package-lock.json` at the repo root (deletion is permission-blocked
+>    for the agent; untracked and harmless meanwhile).
+>
+> **Next-session execution:** **Hybrid**, inline by default. No dedicated review target was named
+> for this slice — it is one guard with an executable failure mode, verified in the artefact — and
+> P31D's remaining risk is manual verification, which no subagent can discharge.
+> ---
+> ## ⏪ PREVIOUS (2026-08-09, "P31C-2 — the survey, the mode prompt, the budget" session)
 >
 > **State:** on **`feat/p31c-2-session-flow`**, clean, pushed. Last commit **`ce45f3c`**, five
 > commits on top of `ab1afb2` (main). **[PR #10](https://github.com/eliminated/nerdv3/pull/10) is

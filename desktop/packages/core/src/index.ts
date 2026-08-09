@@ -12,7 +12,12 @@ export { DomainStateError, ValidationError } from './errors.js';
 export { localUserId, newId } from './ids.js';
 export { fromEpochSeconds, msToSeconds, toEpochSeconds } from './time.js';
 
-export { openDatabase, readSchemaSql, type Database } from './db/connection.js';
+export {
+  openDatabase,
+  readSchemaSql,
+  SchemaDriftError,
+  type Database,
+} from './db/connection.js';
 export {
   nodeSqliteDriver,
   type BindValue,
