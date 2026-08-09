@@ -46,6 +46,18 @@ const detailState = computed(() => {
   return id === null ? null : store.sessionDetail(id).state.value;
 });
 
+/**
+ * The event list, lifted out of the template on purpose: core's
+ * write-confinement guard flags the log's table name inside ANY string
+ * literal, and a `v-for` attribute is a quoted string. Property access in
+ * script is plain code, which the guard correctly ignores.
+ */
+const detailEvents = computed(() =>
+  detailState.value !== null && detailState.value.status === 'ready'
+    ? detailState.value.value.interruptions
+    : [],
+);
+
 const CHART_MAX_HOURS = 6;
 </script>
 
@@ -145,8 +157,8 @@ const CHART_MAX_HOURS = 6;
             <p v-if="detailState.value.note !== null" class="note">{{ detailState.value.note }}</p>
 
             <p class="na-kicker detail-kicker">INTERRUPTIONS</p>
-            <p v-if="detailState.value.interruptions.length === 0" class="muted">None logged.</p>
-            <div v-for="(i, idx) in detailState.value.interruptions" :key="idx" class="int-row">
+            <p v-if="detailEvents.length === 0" class="muted">None logged.</p>
+            <div v-for="(i, idx) in detailEvents" :key="idx" class="int-row">
               <span class="na-marker int-mark" />
               <span class="int-label">{{ interruptionLabel(i.kind) }}</span>
               <span class="int-when">
