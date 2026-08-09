@@ -216,6 +216,9 @@ async function runSmokeFlow(win: BrowserWindow): Promise<boolean> {
     s.dispatchEvent(new Event('input', { bubbles: true }));
     s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
   await click('today-start');
+  // The mode is asked per session, before anything is written.
+  await waitFor('mode-prompt');
+  await click('mode-focus');
   await waitFor('focus-timer');
   check('a session starts', (await text()).includes('00:00:0'), await text());
 
@@ -248,8 +251,14 @@ async function runSmokeFlow(win: BrowserWindow): Promise<boolean> {
   )) ?? '') as string;
   check('the distraction count reads ×1', countText.includes('×1'), countText);
 
-  // 7. End, then read history in Stats.
+  // 7. End. The survey opens on the End click itself, and is answered in two
+  // interactions — the same budget the component tests count mechanically.
   await click('end');
+  const surveyUp = await waitFor('survey-dialog');
+  check('the survey opens when the session ends', surveyUp, String(surveyUp));
+  await click('focus-4');
+  await click('survey-save');
+
   await click('nav-stats');
   await waitFor('history-row');
   const after = await text();
@@ -271,6 +280,10 @@ async function runSmokeFlow(win: BrowserWindow): Promise<boolean> {
     detail.includes('Paused') && detail.includes('Distraction'),
     detail,
   );
+  // The rating, read back out of the database through a fresh query. THIS is
+  // what proves the write crossed IPC — that the dialog closed proves only that
+  // the dialog closed.
+  check('the survey rating was persisted', detail.includes('Focus 4/5'), detail);
 
   // THE SECURITY CHECK. Without a will-navigate handler, one line of injected
   // script carries the preload bridge to an attacker-controlled origin, where
