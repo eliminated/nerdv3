@@ -116,19 +116,43 @@
 > actual 20s, paused 9s**, so the product build demonstrably subtracts pause time; Isaac then
 > confirmed he paused the stopwatch too.
 >
-> **(c) The crash kill test at the keyboard — STILL OWED.** `verify:crash` covers the scripted
-> form. What is left is the part a script cannot be.
+> **(c) THE CRASH KILL TEST AT THE KEYBOARD — PASSED.** A real session on the product build,
+> paused/resumed/paused, killed from Task Manager while paused, relaunched. Stats shows
+> `· crashed`. Verified in the database, not just on screen:
+>
+> | | |
+> |---|---|
+> | `end_reason` | **crashed** |
+> | wall clock | 00:03:23 |
+> | paused | 00:00:43 |
+> | **actual** | **00:02:40 — exactly wall − paused** |
+>
+> Both apparent discrepancies check out. **2:39 displayed at kill vs 2:40 recorded** is
+> epoch-second truncation. **"Paused so far 00:49" vs 43s stored** is correct by design: the
+> display includes the IN-FLIGHT pause, while recovery uses the last persisted accumulated value
+> (43s completed + ~6s of the pause it died in).
+>
+> **An invariant held that nothing tests directly:** the event log has **one** `manual_pause` row
+> (43s) for that session, not two. The second pause never completed, so no row — the append-only
+> one-row-per-COMPLETED-pause law surviving a crash, which is the very thing the Phase 2
+> duplicate-row bug violated.
+>
+> ### 🎯 PHASE 1/2 PARITY IN ELECTRON IS COMPLETE. All three gates are recorded above.
 >
 > ### ▶ DO THIS NEXT
 >
 > 1. **Isaac: squash-merge [PR #12](https://github.com/eliminated/nerdv3/pull/12)** and delete the
 >    branch.
-> 2. **Isaac: the ONE remaining manual gate — the crash kill test at the keyboard.** Start a real
->    session on `npm run start`, pause, resume, pause, kill the process, relaunch. History must
->    show `· crashed` with duration ≈ active time before the last pause. *(An unpaused kill shows
->    ~0 s BY DESIGN — the honest lower bound, not a bug.)* **(a) and (b) are done — see the
->    verification block above.** With this recorded, **Phase 1/2 parity in Electron is complete**
->    and Phase 3 opens.
+> 2. **PHASE 3 — Focused mode (Tier 1) — IS NOW OPEN.** Parity is done; nothing else gates it.
+>    It starts with the **Focus Assist spike (masterplan R1)**: can Focus Assist / notification
+>    suppression be enabled programmatically at all from an Electron main process on Windows 11?
+>    That is a one-day yes/no with a fallback plan, and it must be answered against the real API
+>    before any Phase 3 UI is designed. Phase 3 also inherits `idle_timeout` (with `N` still
+>    unfixed), deferred decision **D2** (the ~10s interruption threshold, now settleable from real
+>    data), and the first legitimate `detail` write — which must widen the interruption
+>    repository's signature deliberately, in front of the privacy test.
+>    **It is also the first real producer for a main → renderer push channel**, which decision C1
+>    was deliberately shaped to accept as ONE call site into the existing `invalidate()`.
 > 3. Then **Phase 3 — Focused mode (Tier 1)**, opening with the Focus Assist spike (R1) against
 >    Electron main-process APIs. It is also the first real producer for a main → renderer push
 >    channel, which decision C1 was shaped to accept as one call site into `invalidate()`.
