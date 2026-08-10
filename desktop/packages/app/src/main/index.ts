@@ -287,6 +287,53 @@ async function runSmokeFlow(win: BrowserWindow): Promise<boolean> {
   await click('end');
   const surveyUp = await waitFor('survey-dialog');
   check('the survey opens when the session ends', surveyUp, String(surveyUp));
+  /*
+   * THE FIRST CHECK IN THIS PROJECT THAT LOOKS AT PIXELS.
+   *
+   * Everything else asserts DOM: jsdom has no layout engine and no compositor,
+   * so a modal whose scrim silently stopped painting would leave every test,
+   * both smokes and the honesty guards green while the app shipped a dialog
+   * floating over a live, clickable-looking UI.
+   *
+   * Sampled far outside the dialog, in the sidebar. Un-dimmed ground is
+   * #F3F2F2 (243); a 42% ink wash puts it at 0.42×32 + 0.58×243 ≈ 154. The
+   * threshold sits between the two, so it fails if the scrim's background is
+   * dropped and it fails if the scrim stops covering the viewport.
+   *
+   * The value was MEASURED, not predicted: this check exists because a
+   * reported "the background isn't dimmed" turned out to be a misreading of a
+   * screenshot, and nothing in the suite could settle it either way.
+   */
+  {
+    /*
+     * WAIT FOR A REAL PAINT FIRST. `capturePage` returns the last COMPOSITED
+     * frame, and the dialog is in the DOM before it is on the screen — the
+     * first version of this check read 154 one run and 243 the next, at the
+     * same coordinate, on the same build. A flaky visual assertion is worse
+     * than none: it teaches everyone to re-run until green.
+     *
+     * Two animation frames, because the first fires before the new frame is
+     * composited, plus a settle. Deliberately NOT a retry loop that stops when
+     * the pixel looks right — that would be unfailable by construction.
+     */
+    await js(
+      `new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))`,
+    );
+    await wait(400);
+    const shot = await win.webContents.capturePage();
+    const { width } = shot.getSize();
+    // `toBitmap`, not `getBitmap`: the latter hands back a view onto memory the
+    // compositor may reuse, and is typed `void` in these Electron typings.
+    const bitmap = shot.toBitmap();
+    const i = (300 * width + 40) * 4;
+    // Electron's bitmap is BGRA.
+    const red = bitmap[i + 2] ?? 255;
+    check(
+      'the modal scrim actually dims the window',
+      red < 200,
+      `pixel(40,300) red=${String(red)} (undimmed ground is 243, a 42% wash is ~154)`,
+    );
+  }
   await click('focus-4');
   await click('survey-save');
 
