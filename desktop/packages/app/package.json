@@ -7,6 +7,8 @@
   "scripts": {
     "dev": "electron-vite dev",
     "build": "electron-vite build",
+    "start": "electron out/main/nerdyapp.js",
+    "start:test": "electron out/main/nerdyapp-test.js",
     "typecheck": "vue-tsc --noEmit",
     "test": "vitest run",
     "smoke": "electron-vite build && node scripts/smoke-product.mjs",

@@ -1258,6 +1258,14 @@ confirming persistence is routed to Isaac, never claimed by an agent.
 - **`cmd.exe` rejects a leading `&`** (`& was unexpected at this time.`) and aborts the whole line —
   that is PowerShell's call operator. Cost a debugging round when the app "wouldn't launch". Give
   cmd-safe commands: the quoted path alone, or `start "" "<path>"`.
+- **`cd` DOES NOT CHANGE DRIVE in cmd.exe — it needs `cd /d`.** Now that the repo is on `D:`, a
+  handed-over `cd D:\Projects\nerdv3\... && npx …` silently leaves the shell on `C:`, so `npx`
+  runs OUTSIDE the project: it installs fresh copies of `electron-vite` and `electron` into the
+  npx cache, then fails with `Cannot find module 'electron/package.json'` and
+  `Unable to find Electron app at C:\Users\PC\out\main\nerdyapp.js`. Both messages point at the
+  build; neither has anything to do with it. **Always hand over `cd /d`.** Launching now has
+  scripts — `npm run start` and `npm run start:test` in `packages/app` — so the raw path is never
+  needed.
 - **A directory is locked while any shell sits in it.** `git mv app app-flutter` failed with
   "Permission denied" purely because a cmd window was at `C:\Projects\nerdv3\app>`. Check for that
   before hunting processes.
