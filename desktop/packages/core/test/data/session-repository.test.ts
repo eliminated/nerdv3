@@ -95,6 +95,45 @@ test('ending writes duration fields and end_reason user_ended', async () => {
   expect(r?.['ended_at']).toBe(toEpochSeconds(endAt));
 });
 
+test('an hour-long session survives the write and the history projection', async () => {
+  /*
+   * P31D, and it exists because of how the one-hour accuracy gate was actually
+   * run (2026-08-10). Isaac measured a real 60-minute session against a
+   * stopwatch — 60:02 stopwatch, 01:00:01 shown, two pauses totalling ~5
+   * minutes, both clocks paused together — but on the FIXTURE executable,
+   * which opens no database. The timer law it exercised is shared by both
+   * builds; the SQLite write of a duration that size was the one thing that
+   * run could not touch, and there was no artefact left to inspect.
+   *
+   * This closes exactly that gap and nothing more. It is not a substitute for
+   * the wall-clock check: nothing here proves an hour of real time elapses
+   * correctly, only that an hour-sized result is stored and read back as
+   * itself.
+   *
+   * Fails on a unit slip — storing milliseconds in a column documented as
+   * SECONDS gives 3_601_000, which every shorter test in this file is too
+   * small to make obvious.
+   */
+  const s = start().pause(at(20)).resume(at(25));
+  await repo.insertStarted(s);
+  const endAt = at(65);
+  await repo.end({
+    id: s.id,
+    endedAt: endAt,
+    actualDurationMs: s.elapsedMs(endAt),
+    totalPausedMs: s.totalPausedMs(endAt),
+  });
+
+  // 65 minutes of wall clock minus a 5-minute pause is a 60-minute session.
+  expect(row()?.['actual_duration_s']).toBe(3600);
+  expect(row()?.['paused_duration_s']).toBe(300);
+
+  // And the projection Stats renders agrees with the column.
+  const history = await repo.listHistory();
+  expect(history[0]?.actualDurationS).toBe(3600);
+  expect(history[0]?.pausedDurationS).toBe(300);
+});
+
 test('an ended session is immutable through every repository write path', async () => {
   const s = start().pause(at(10)).resume(at(12));
   await repo.insertStarted(s);

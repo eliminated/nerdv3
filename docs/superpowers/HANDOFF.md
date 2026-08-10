@@ -84,19 +84,51 @@
 > table "scratch"` · added column → exit 1, `table "subjects" has a different definition` ·
 > unmutated → exit 0, smoke passes. File untouched in every case.
 >
+> ### ✅ MANUAL VERIFICATION — RUN BY ISAAC, 2026-08-10, AND RECORDED HERE
+>
+> **(a) The visual walkthrough — PASSED, no defects found.** Seven views, sidebar collapse, a full
+> session, the mode prompt and the survey, all walked on the fixture executable at full and narrow
+> width. Zero radius, Archivo at all three weights, flush-left labels, 2px rules and hairlines,
+> and **a visible stamp on every placeholder region** — the last of which the honesty guard
+> explicitly cannot prove, since it only checks a stamp exists in the file. **Both budget
+> properties the review flagged as unassertable are confirmed:** every rating cell is reachable
+> the instant the survey opens (no disclosure step, nothing below the fold), and nothing is
+> clipped. The absent `FOCUS` chip was correct — the session was Normal.
+>
+> **(b) THE ONE-HOUR WALL-CLOCK ACCURACY CHECK — PASSED.** Stopwatch **60:02**, recorded
+> **01:00:01**, two pauses totalling ~5 minutes, **both clocks paused together** so both measured
+> ACTIVE time. **1 second of error, against a 2-second gate.**
+>
+> > ⚠️ **READ THE DEVIATION, do not re-record this as unqualified.** It ran on the **fixture
+> > executable**, which opens no database — the session is NOT in `nerdyapp.db`, and the only row
+> > there is a 30-second walkthrough session at 20:07. The timer law it exercised is shared by
+> > both builds, so the accuracy claim stands. What that run could not touch was the SQLite write
+> > of an hour-sized duration, and it left no artefact. That gap is closed by a test instead of a
+> > second hour: *"an hour-long session survives the write and the history projection"* in
+> > `session-repository.test.ts`, probed red by a milliseconds-for-seconds unit slip
+> > (`expected 3600000 to be 3600`) — a slip every shorter test in that file is too small to make
+> > obvious.
+>
+> **The numbers were ambiguous and were checked, not assumed.** 60:02 wall against ~5 minutes of
+> pause cannot also be 60:01 of active time, so the report was consistent with EITHER a clean pass
+> or the pause-folding regression architecture.md §3.4 forbids — both produce a ~1s match. It was
+> settled by reading the live database: the 30-second walkthrough session records **wall 30s,
+> actual 20s, paused 9s**, so the product build demonstrably subtracts pause time; Isaac then
+> confirmed he paused the stopwatch too.
+>
+> **(c) The crash kill test at the keyboard — STILL OWED.** `verify:crash` covers the scripted
+> form. What is left is the part a script cannot be.
+>
 > ### ▶ DO THIS NEXT
 >
 > 1. **Isaac: squash-merge [PR #12](https://github.com/eliminated/nerdv3/pull/12)** and delete the
 >    branch.
-> 2. **Isaac: the manual gates — the whole of what is left in P31D, and undelegatable.**
->    (a) the **visual walkthrough** — jsdom has no layout engine and the smoke cannot see; two
->    survey-budget properties (is the survey *usable* the instant it opens, is anything clipped)
->    route here explicitly. (b) the **one-hour wall-clock accuracy check** — a real 60-minute
->    session with ≥1 pause, recorded duration within 2 s. **Nothing automates this one, and Phase
->    1/2 parity in Electron cannot be declared until it is recorded here.** (c) the **crash kill
->    test at the keyboard** — `verify:crash` now covers the scripted form, so what is left is the
->    part a script cannot be: a real session, killed however you like, looked at afterwards.
->    *(An unpaused kill shows ~0 s BY DESIGN — the honest lower bound, not a bug.)*
+> 2. **Isaac: the ONE remaining manual gate — the crash kill test at the keyboard.** Start a real
+>    session on `npm run start`, pause, resume, pause, kill the process, relaunch. History must
+>    show `· crashed` with duration ≈ active time before the last pause. *(An unpaused kill shows
+>    ~0 s BY DESIGN — the honest lower bound, not a bug.)* **(a) and (b) are done — see the
+>    verification block above.** With this recorded, **Phase 1/2 parity in Electron is complete**
+>    and Phase 3 opens.
 > 3. Then **Phase 3 — Focused mode (Tier 1)**, opening with the Focus Assist spike (R1) against
 >    Electron main-process APIs. It is also the first real producer for a main → renderer push
 >    channel, which decision C1 was shaped to accept as one call site into `invalidate()`.
