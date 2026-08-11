@@ -5,8 +5,6 @@ import { ActiveSession } from '@nerdyapp/core/domain';
 
 import { useStore } from '../data/store.js';
 import { hhmmss } from '../data/format.js';
-import { exampleHeldBack } from '../example/example-data.js';
-import MockStamp from '../shell/MockStamp.vue';
 
 /**
  * The in-session screen, ported from
@@ -153,15 +151,24 @@ async function reportDistraction(): Promise<void> {
       </div>
     </div>
 
-    <div class="held-strip">
-      <MockStamp label="planned · phase 3">
-        <div class="held-row">
-          <span class="held-lead">Held back so far:</span>
-          <span v-for="h in exampleHeldBack" :key="h.kind" class="held-item">
-            {{ h.kind }} · {{ h.count }}
-          </span>
-        </div>
-      </MockStamp>
+    <!--
+      Focused sessions only, and REAL — no stamp, because this claims nothing.
+      It replaces the held-back strip, which promised a count of suppressed
+      notifications that Windows will not let any app produce (R1).
+    -->
+    <div v-if="session.mode === 'focused'" class="dnd-strip">
+      <p class="na-kicker dnd-kicker">NOTIFICATIONS</p>
+      <p class="dnd-copy">
+        Windows doesn't let apps turn on Do Not Disturb. Turn it on here.
+      </p>
+      <button
+        type="button"
+        class="na-btn na-btn--ghost dnd-open"
+        data-testid="open-dnd"
+        @click="store.openDndSettings()"
+      >
+        Open Windows settings
+      </button>
     </div>
   </div>
 </template>
@@ -248,23 +255,32 @@ async function reportDistraction(): Promise<void> {
   color: var(--na-faint-soft);
 }
 
-.held-strip {
+.dnd-strip {
   flex: none;
-  padding: 0 24px 18px;
-}
-
-.held-row {
   display: flex;
+  align-items: baseline;
   flex-wrap: wrap;
   gap: 6px 14px;
-  font-size: 12px;
+  border-top: 1px solid var(--na-rule);
+  margin: 0 24px;
+  padding: 12px 0 18px;
 }
 
-.held-lead {
-  font-weight: 600;
-}
-
-.held-item {
+.dnd-kicker {
+  margin: 0;
   color: var(--na-faint);
+}
+
+.dnd-copy {
+  flex: 1;
+  min-width: 260px;
+  margin: 0;
+  font-size: 12px;
+  color: var(--na-faint-strong);
+}
+
+.dnd-open {
+  font-size: 12px;
+  text-decoration: underline;
 }
 </style>
