@@ -150,3 +150,46 @@ test('the module keeps no state outside itself: no fs, no db, no core imports', 
   const coreRuntime = [...source.matchAll(/^import\s+(?!type)[^;]*from\s+['"]@nerdyapp\/core/gm)];
   expect(coreRuntime).toEqual([]);
 });
+
+test('every session mutation reconciles the window, even when it fails', async () => {
+  // The boundary wiring (plan task 2). Fails if afterSessionMutation is not
+  // called after startSession/togglePause/endSession settle — including the
+  // FAILURE path, where reconciliation must still read the truth — or if a
+  // read like listSubjects starts triggering window work.
+  const { registerIpc } = await import('../src/main/ipc.js');
+  const { createFixtureRepositories } = await import('@nerdyapp/core');
+  const { SessionController } = await import('../src/main/session-controller.js');
+
+  const repos = createFixtureRepositories();
+  const handlers = new Map<string, (...a: unknown[]) => Promise<unknown>>();
+  let syncs = 0;
+  registerIpc({
+    on: (channel, handler) => void handlers.set(channel, handler),
+    repositories: repos,
+    controller: new SessionController(repos),
+    backup: null,
+    afterSessionMutation: () => {
+      syncs += 1;
+    },
+  });
+
+  const subjectId = await repos.subjects.create({ name: 'P' });
+  await handlers.get('nerdy:listSubjects')!();
+  expect(syncs, 'a read is not a session mutation').toBe(0);
+
+  await handlers.get('nerdy:startSession')!(subjectId, 'focused');
+  expect(syncs).toBe(1);
+  await handlers.get('nerdy:togglePause')!();
+  expect(syncs).toBe(2);
+  await handlers.get('nerdy:endSession')!();
+  expect(syncs).toBe(3);
+
+  // The failure path: starting with an unknown subject is refused by core, the
+  // settle() wrapper converts it to an error value - and the window must still
+  // be reconciled afterwards.
+  const result = (await handlers.get('nerdy:startSession')!('no-such-subject', 'focused')) as {
+    ok: boolean;
+  };
+  expect(result.ok).toBe(false);
+  expect(syncs, 'reconciliation runs on failure too').toBe(4);
+});

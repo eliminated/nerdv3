@@ -1,8 +1,9 @@
 import { join } from 'node:path';
 
 import { SchemaDriftError, type Repositories } from '@nerdyapp/core';
-import { app, BrowserWindow, dialog, ipcMain } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, powerSaveBlocker } from 'electron';
 
+import { FocusedModeController } from './focused-mode.js';
 import { registerIpc } from './ipc.js';
 import { SessionController } from './session-controller.js';
 
@@ -205,6 +206,15 @@ async function runSmokeFlow(win: BrowserWindow): Promise<boolean> {
       await wait(100);
     }
   };
+  /** Polls a native predicate to settle — for window flags, which change async. */
+  const until = async (pred: () => boolean, timeoutMs = 4000): Promise<boolean> => {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      if (pred()) return true;
+      if (Date.now() > deadline) return false;
+      await wait(100);
+    }
+  };
 
   const check = (name: string, ok: boolean, saw: string): void => {
     if (!ok) failures.push(`${name} — saw: ${saw.replace(/\s+/g, ' ').slice(0, 160)}`);
@@ -252,6 +262,20 @@ async function runSmokeFlow(win: BrowserWindow): Promise<boolean> {
   await click('mode-focus');
   await waitFor('focus-timer');
   check('a session starts', (await text()).includes('00:00:0'), await text());
+
+  // P32A: choosing Focus is now a window-state change, not a label. Asserted
+  // against the WINDOW, not the DOM — the artefact, not the source.
+  //
+  // Polled, not point-sampled: `setFullScreen` is ASYNC on Windows (the
+  // 'enter-full-screen' event fires a frame or two later, and always-on-top
+  // reads false during the transition). The window flags are the truth, so we
+  // wait for them to settle rather than assert on a frame mid-transition.
+  const restricted = await until(() => win.isFullScreen() && win.isAlwaysOnTop());
+  check(
+    'the focused window is fullscreen and topmost',
+    restricted,
+    `fullscreen=${String(win.isFullScreen())} topmost=${String(win.isAlwaysOnTop())}`,
+  );
 
   const elapsedNow = async (): Promise<string> =>
     ((await js('document.querySelector(\'[data-testid="focus-timer"]\').innerText')) ?? '') as string;
@@ -345,6 +369,14 @@ async function runSmokeFlow(win: BrowserWindow): Promise<boolean> {
     'no timer is on screen afterwards',
     (await js('document.querySelector(\'[data-testid="focus-timer"]\') === null')) as boolean,
     after,
+  );
+  // P32A, exit criterion 4's normal-end half: ending the session must release
+  // every restriction. Fails if the release path is dropped from sync().
+  const released = await until(() => !win.isFullScreen() && !win.isAlwaysOnTop());
+  check(
+    'the restrictions are released after the session ends',
+    released,
+    `fullscreen=${String(win.isFullScreen())} topmost=${String(win.isAlwaysOnTop())}`,
   );
 
   // 8. The inline detail: one Paused and one Distraction, from the real log.
@@ -452,6 +484,18 @@ async function runCrashArm(win: BrowserWindow): Promise<void> {
   const elapsed = (await js(
     'document.querySelector(\'[data-testid="focus-timer"]\').innerText',
   )) as string;
+  // P32A: the arm session is FOCUSED, so the window must be restricted at the
+  // moment of death — otherwise the verify phase's fail-open assertion would
+  // pass vacuously, proving only that a restriction that never engaged is
+  // still not engaged. The parent script checks this line. Polled, because
+  // setFullScreen settles async on Windows (same reason as the smoke).
+  const armDeadline = Date.now() + 4000;
+  while (!(win.isFullScreen() && win.isAlwaysOnTop()) && Date.now() < armDeadline) {
+    await wait(100);
+  }
+  console.log(
+    `=== CRASH ARM RESTRICTED === ${String(win.isFullScreen() && win.isAlwaysOnTop())}`,
+  );
   // The parent waits for this line and then kills the process. Printed AFTER
   // the last pause has been persisted, so the watermark it will be judged
   // against is already on disk.
@@ -473,6 +517,20 @@ async function runCrashVerify(win: BrowserWindow): Promise<boolean> {
   for (const row of rows) console.log(`  row: ${row.replace(/\s+/g, ' ')}`);
 
   const failures: string[] = [];
+  /*
+   * P32A, exit criterion 4's kill half: the armed session was FOCUSED and died
+   * restricted (the arm phase printed proof). A relaunch must come up with no
+   * restriction standing — recovery closes the session before the window
+   * exists, and restriction state lives in one in-memory boolean, so this can
+   * only fail if someone starts persisting it. Which is exactly what this
+   * assertion is here to catch, forever.
+   */
+  if (win.isFullScreen() || win.isAlwaysOnTop()) {
+    failures.push(
+      `fail-open violated: the relaunched window is restricted ` +
+        `(fullscreen=${String(win.isFullScreen())} topmost=${String(win.isAlwaysOnTop())})`,
+    );
+  }
   if (rows.length !== 1) failures.push(`expected exactly one session, saw ${String(rows.length)}`);
   const row = rows[0] ?? '';
   // The label is the whole point: without it a lower-bound duration is
@@ -573,6 +631,14 @@ export function start(bindings: AppBindings): void {
       opened.close();
     });
 
+    const controller = new SessionController(opened.repositories);
+    // Late-bound in a holder: the window (and so the FocusWindow) does not
+    // exist yet when the handlers are registered, but the reconciliation
+    // closure must already close over wherever it will live. Until the window
+    // is built, sync reconciles against nothing — and no session can exist
+    // before the window either.
+    const focused: { mode?: FocusedModeController } = {};
+
     // Registered BEFORE the window exists, so the renderer cannot invoke a
     // channel that has no handler yet.
     registerIpc({
@@ -580,7 +646,8 @@ export function start(bindings: AppBindings): void {
         ipcMain.handle(channel, (_event, ...args: unknown[]) => handler(...args));
       },
       repositories: opened.repositories,
-      controller: new SessionController(opened.repositories),
+      controller,
+      afterSessionMutation: () => focused.mode?.sync(controller.snapshot()),
       backup:
         opened.backupTo === undefined
           ? null
@@ -600,6 +667,37 @@ export function start(bindings: AppBindings): void {
     });
 
     const win = createWindow(bindings);
+
+    /*
+     * The real FocusWindow. Every callback guards on isDestroyed(): dispose
+     * runs at will-quit, when the window may already be gone, and releasing a
+     * restriction must never be the thing that crashes the shutdown.
+     *
+     * The sleep-block id is bookkept here so unblockSleep is safe to call when
+     * nothing was started — powerSaveBlocker.stop on a stale id is the crash
+     * the double-release test in focused-mode.test.ts exists to prevent.
+     */
+    let sleepBlockId: number | null = null;
+    focused.mode = new FocusedModeController({
+      setFullScreen: (on) => {
+        if (!win.isDestroyed()) win.setFullScreen(on);
+      },
+      setAlwaysOnTop: (on) => {
+        if (!win.isDestroyed()) win.setAlwaysOnTop(on);
+      },
+      blockSleep: () => {
+        if (sleepBlockId === null) sleepBlockId = powerSaveBlocker.start('prevent-display-sleep');
+      },
+      unblockSleep: () => {
+        if (sleepBlockId !== null) {
+          powerSaveBlocker.stop(sleepBlockId);
+          sleepBlockId = null;
+        }
+      },
+    });
+    app.on('will-quit', () => {
+      focused.mode?.dispose();
+    });
 
     if (isSmoke) {
       // Surface everything that can silently swallow a renderer: a thrown

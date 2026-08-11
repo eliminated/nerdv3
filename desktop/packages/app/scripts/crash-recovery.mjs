@@ -56,6 +56,15 @@ const armed = await new Promise((resolve, reject) => {
     if (out.includes('=== CRASH ARMED ===')) {
       const line = out.split('\n').find((l) => l.includes('=== CRASH ARMED ===')) ?? '';
       console.log(`[crash] ${line.trim()}`);
+      // P32A: the armed session is focused, so the window must be RESTRICTED at
+      // the moment of death — otherwise verify's fail-open assertion passes
+      // vacuously against a restriction that never engaged.
+      if (!out.includes('=== CRASH ARM RESTRICTED === true')) {
+        clearTimeout(timer);
+        hardKill(child);
+        reject(new Error('[crash] the focused session did not restrict the window before the kill'));
+        return;
+      }
       clearTimeout(timer);
       // No grace period and no quit signal: the session must still be open,
       // with no `ended_at`, exactly as a crash leaves it.

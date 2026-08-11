@@ -26,6 +26,14 @@ export interface IpcRegistrar {
    * the channel refuses.
    */
   backup: (() => Promise<string | null>) | null;
+  /**
+   * Called after every session MUTATION settles — success and failure alike,
+   * because reconciliation reads the truth either way (P32A task 2). This is
+   * how the focused window-state machine observes the controller without the
+   * controller knowing: declarative sync at the boundary, no ordering to get
+   * wrong.
+   */
+  afterSessionMutation?: () => void;
 }
 
 /**
@@ -141,6 +149,21 @@ export function registerIpc(reg: IpcRegistrar): void {
     // the data layer's job, inside a transaction, not the dialog's.
     saveSurvey: (draft) => repos.surveys.save(asSurveyFields(draft)),
   };
+
+  // The three mutations that can change what session is live. `Channel`-typed,
+  // so renaming a channel breaks this list at compile time instead of silently
+  // un-wiring the window.
+  const sessionMutations: readonly Channel[] = ['startSession', 'togglePause', 'endSession'];
+  for (const channel of sessionMutations) {
+    const inner = handlers[channel];
+    handlers[channel] = async (...args: unknown[]) => {
+      try {
+        return await inner(...args);
+      } finally {
+        reg.afterSessionMutation?.();
+      }
+    };
+  }
 
   // Driven off `handlers`, NOT off CHANNELS.
   //
