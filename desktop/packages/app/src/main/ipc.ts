@@ -6,7 +6,7 @@ import {
   type SurveyFields,
 } from '@nerdyapp/core';
 
-import { channelName, type Channel, type IpcResult } from '../shared/ipc.js';
+import { channelName, eventName, type Channel, type IpcResult } from '../shared/ipc.js';
 import type { SessionController } from './session-controller.js';
 
 /**
@@ -107,6 +107,21 @@ function asSurveyFields(value: unknown): SurveyFields {
     difficultyRating: (d['difficultyRating'] ?? null) as number | null,
     note: (d['note'] ?? null) as string | null,
   };
+}
+
+/**
+ * The one way anything reaches the renderer unasked.
+ *
+ * Takes a bare `kind` STRING and constructs the payload itself — there is no
+ * object parameter, so a caller cannot smuggle a second field through however
+ * good its reason sounds. The surface test asserts the sent payload has
+ * exactly one key, which is what keeps this signature this shape.
+ */
+export function pushSessionEvent(
+  wc: { send: (channel: string, payload: unknown) => void },
+  kind: string,
+): void {
+  wc.send(eventName('sessionEvent'), { kind });
 }
 
 export function registerIpc(reg: IpcRegistrar): void {

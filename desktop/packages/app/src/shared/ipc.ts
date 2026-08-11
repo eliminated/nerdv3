@@ -71,6 +71,32 @@ export type Channel = (typeof CHANNELS)[number];
 export const channelName = (c: Channel): string => `nerdy:${c}`;
 
 /**
+ * THE PUSH SURFACE — main → renderer, subscribe-only (P32A, the C1 door).
+ *
+ * Enumerated beside CHANNELS and pinned the same three ways, because it is the
+ * same kind of thing: capability crossing the process boundary. It stayed
+ * empty for two whole plans on purpose — every mutation was renderer-initiated,
+ * so a listener surface would have shipped with no producer. Phase 3's
+ * focus-loss detection is the first real producer, exactly as decision C1
+ * predicted.
+ *
+ * A push is a DOORBELL, not a data channel: the payload is `{ kind }` from the
+ * closed vocabulary and nothing else. The renderer re-reads whatever it needs
+ * through the invoke allowlist above. That is what keeps the privacy line
+ * unmoved — nothing here can carry a window title, because nothing here can
+ * carry anything but one bare token.
+ */
+export const EVENTS = ['sessionEvent'] as const;
+
+export type PushEvent = (typeof EVENTS)[number];
+
+export const eventName = (e: PushEvent): string => `nerdy:evt:${e}`;
+
+export interface SessionEventPush {
+  readonly kind: string;
+}
+
+/**
  * Errors cross the boundary as a VALUE, never as a thrown error (decision B6).
  *
  * Electron's IPC uses structured clone, which does not preserve error

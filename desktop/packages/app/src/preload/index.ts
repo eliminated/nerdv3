@@ -14,5 +14,16 @@ import { createApi } from './api.js';
  */
 contextBridge.exposeInMainWorld(
   'nerdy',
-  createApi((channel, ...args) => ipcRenderer.invoke(channel, ...args)),
+  createApi(
+    (channel, ...args) => ipcRenderer.invoke(channel, ...args),
+    // The listener wrapper drops ipcRenderer's event object on the floor: the
+    // renderer must never see `sender`. The payload is all a page may have.
+    (channel, listener) => {
+      const wrapped = (_event: unknown, payload: unknown): void => {
+        listener(payload);
+      };
+      ipcRenderer.on(channel, wrapped);
+      return () => ipcRenderer.removeListener(channel, wrapped);
+    },
+  ),
 );
