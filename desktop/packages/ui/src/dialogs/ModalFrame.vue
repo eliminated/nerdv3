@@ -14,14 +14,29 @@ import { onMounted, onUnmounted, ref } from 'vue';
  * stacking context to escape, and staying in the tree keeps the component's own
  * events observable to a document-level listener without a portal in between.
  */
-const props = defineProps<{
-  kicker: string;
-  title: string;
-  /** Optional line under the title, in faint ink. */
-  hint?: string;
-  /** Escape closes by default; set false where dismissal must be deliberate. */
-  dismissible?: boolean;
-}>();
+/**
+ * `withDefaults` is LOAD-BEARING, not tidiness.
+ *
+ * Vue casts an ABSENT Boolean prop to `false`, never `undefined`. Without an
+ * explicit default, `dismissible` was therefore always `false` when omitted,
+ * `props.dismissible !== false` was permanently false, and **Escape dismissed
+ * nothing** — for every dialog that relied on this frame rather than handling
+ * the key itself. That shipped in P31C and went unnoticed because the one
+ * dialog with an Escape test (the survey) brings its own handler and passes
+ * `:dismissible="false"` explicitly. Found while wiring the exit prompt, whose
+ * Escape must keep the session.
+ */
+const props = withDefaults(
+  defineProps<{
+    kicker: string;
+    title: string;
+    /** Optional line under the title, in faint ink. */
+    hint?: string;
+    /** Escape closes by default; set false where dismissal must be deliberate. */
+    dismissible?: boolean;
+  }>(),
+  { hint: undefined, dismissible: true },
+);
 
 const emit = defineEmits<{ dismiss: [] }>();
 

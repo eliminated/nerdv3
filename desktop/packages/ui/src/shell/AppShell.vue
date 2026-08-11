@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, type Component } from 'vue';
+import { computed, onMounted, onUnmounted, ref, type Component } from 'vue';
 
 import type { SubjectRow } from '@nerdyapp/core';
+import { ActiveSession } from '@nerdyapp/core/domain';
 
 import { useStore } from '../data/store.js';
+import ExitPrompt from '../session/ExitPrompt.vue';
 import FocusBar from '../session/FocusBar.vue';
 import ModePrompt from '../session/ModePrompt.vue';
 import SurveyDialog, { type SurveyResult } from '../session/SurveyDialog.vue';
@@ -68,6 +70,26 @@ onMounted(() => {
   void store.activeSession.ensure();
 });
 
+/**
+ * The doorbell (decision C1's one door, P32A). Main rings it when it has
+ * intercepted something the renderer must answer — today, exactly one thing:
+ * a window close during a focused session.
+ *
+ * Unsubscribed on unmount. A gateway without pushes (the fixture build, every
+ * component test that mounts without a preload) returns a no-op unsubscribe
+ * and simply never rings.
+ */
+let unsubscribe: (() => void) | null = null;
+onMounted(() => {
+  unsubscribe = store.onSessionEvent((e) => {
+    if (e.kind === 'exit_attempt') pendingExit.value = true;
+  });
+});
+onUnmounted(() => {
+  unsubscribe?.();
+  unsubscribe = null;
+});
+
 const inSession = computed(
   () =>
     store.activeSession.state.value.status === 'ready' &&
@@ -83,6 +105,52 @@ const inSession = computed(
  */
 const pendingSubject = ref<{ id: string; name: string } | null>(null);
 const surveyFor = ref<string | null>(null);
+/** The exit prompt is up, waiting on the user's answer. */
+const pendingExit = ref(false);
+/**
+ * The user chose to leave, and the survey has not finished yet.
+ *
+ * It has to outlive the survey: the session ends, the survey runs, and only
+ * when that resolves may the window actually close. Closing first would cost
+ * the user the rating they were about to give — the failure the whole
+ * survey-before-close ordering exists to prevent.
+ */
+const exitApproved = ref(false);
+
+/** Elapsed time for the prompt's copy — a clock, from the snapshot (E2). */
+const exitElapsedMs = computed(() => {
+  const state = store.activeSession.state.value;
+  const snapshot = state.status === 'ready' ? state.value : null;
+  return snapshot === null ? 0 : ActiveSession.restore(snapshot).elapsedMs(new Date());
+});
+
+async function keepStudying(): Promise<void> {
+  // Closed BEFORE the await: the prompt is answered, and a second activation
+  // must not find it still open.
+  pendingExit.value = false;
+  await store.resolveExitAttempt(true);
+}
+
+async function leaveSession(): Promise<void> {
+  pendingExit.value = false;
+  exitApproved.value = true;
+  await store.resolveExitAttempt(false);
+  // The ordinary end, survey and all. `completeExit` waits for it.
+  await endSession();
+}
+
+/**
+ * Called when the survey has closed, whichever way it closed.
+ *
+ * Skipping is still finishing: a user who declines to rate has answered, and
+ * the window they asked to close must close. The approval is cleared first so
+ * a later ordinary survey cannot close the window behind them.
+ */
+async function afterSurveyClosed(): Promise<void> {
+  if (!exitApproved.value) return;
+  exitApproved.value = false;
+  await store.completeExit();
+}
 
 /** A view asked to start a session; the mode is asked before anything is written. */
 function requestStart(subject: SubjectRow): void {
@@ -124,6 +192,9 @@ async function submitSurvey(
   // ALWAYS settled, on both paths: the dialog holds its double-click latch
   // until this call, and a refusal that never settled left it unclosable.
   settle(wrote);
+  // Only a survey that actually closed releases a pending exit — a refused
+  // write leaves the dialog up, and the window must wait with it.
+  if (wrote) await afterSurveyClosed();
 }
 
 /**
@@ -134,6 +205,7 @@ async function submitSurvey(
  */
 function skipSurvey(): void {
   surveyFor.value = null;
+  void afterSurveyClosed();
 }
 </script>
 
@@ -211,6 +283,13 @@ function skipSurvey(): void {
     />
 
     <SurveyDialog v-if="surveyFor !== null" @save="submitSurvey" @skip="skipSurvey" />
+
+    <ExitPrompt
+      v-if="pendingExit"
+      :elapsed-ms="exitElapsedMs"
+      @stay="keepStudying"
+      @leave="leaveSession"
+    />
 
     <footer class="status">
       <span class="status-left">Local vault · offline</span>
