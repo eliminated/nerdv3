@@ -6,6 +6,8 @@ import {
   type SurveyFields,
 } from '@nerdyapp/core';
 
+import { assertKind } from '@nerdyapp/core/rules';
+
 import { channelName, eventName, type Channel, type IpcResult } from '../shared/ipc.js';
 import type { SessionController } from './session-controller.js';
 
@@ -124,15 +126,28 @@ function asSurveyFields(value: unknown): SurveyFields {
 /**
  * The one way anything reaches the renderer unasked.
  *
- * Takes a bare `kind` STRING and constructs the payload itself — there is no
- * object parameter, so a caller cannot smuggle a second field through however
- * good its reason sounds. The surface test asserts the sent payload has
- * exactly one key, which is what keeps this signature this shape.
+ * Takes a bare `kind` and constructs the payload itself — there is no object
+ * parameter, so a caller cannot smuggle a second field through however good
+ * its reason sounds.
+ *
+ * AND THE KIND IS VALIDATED, not merely typed. `rules.ts` names the exact
+ * accident this prevents: "the realistic accident is not malice, it is Phase
+ * 3's window watcher writing `kind: app_switch_${slug(appName)}`". P32B's
+ * watcher is the next caller of this function. Without the check, an
+ * application name — a document title, a message thread — would cross into
+ * renderer memory, which is the one place the privacy line spends effort
+ * keeping identity out of. The write path has always asserted this; until now
+ * the push path did not, so the comment in `shared/ipc.ts` promising "nothing
+ * here can carry anything but one bare token" was not true of the code.
+ *
+ * It throws rather than dropping: a caller passing an unknown kind has a bug,
+ * and a silently swallowed doorbell is how a window becomes unclosable.
  */
 export function pushSessionEvent(
   wc: { send: (channel: string, payload: unknown) => void },
   kind: string,
 ): void {
+  assertKind(kind);
   wc.send(eventName('sessionEvent'), { kind });
 }
 

@@ -57,15 +57,45 @@ test('other keys never dismiss', () => {
   expect(wrapper.emitted('dismiss')).toBeUndefined();
 });
 
-test('the listener is removed on unmount', () => {
-  // Fails if the document listener outlives the dialog: a later Escape would
-  // reach a dead component, and the listeners would accumulate one per dialog
-  // opened for the life of the window.
-  const wrapper = open();
-  wrapper.unmount();
-  mounted.length = 0;
-  escape();
-  expect(wrapper.emitted('dismiss')).toBeUndefined();
+test('the document listener is removed on unmount', () => {
+  /*
+   * ASSERTED ON THE MECHANISM, not on `emitted()`.
+   *
+   * The first version dispatched an Escape after unmounting and expected no
+   * `dismiss`. That could not fail: Vue's `emit()` returns early when
+   * `instance.isUnmounted`, BEFORE the devtools hook that Test Utils records
+   * through, and Test Utils drops the whole event history on unmount anyway.
+   * A review proved it — a copy of this component with the `onUnmounted` body
+   * deleted leaks a live document listener that provably still fires, and all
+   * five tests stayed green.
+   *
+   * Counting the registrations is the thing that actually discriminates.
+   */
+  const added: unknown[] = [];
+  const removed: unknown[] = [];
+  const realAdd = document.addEventListener.bind(document);
+  const realRemove = document.removeEventListener.bind(document);
+  document.addEventListener = ((type: string, fn: unknown, opts?: unknown) => {
+    if (type === 'keydown') added.push(fn);
+    realAdd(type, fn as EventListener, opts as boolean);
+  }) as typeof document.addEventListener;
+  document.removeEventListener = ((type: string, fn: unknown, opts?: unknown) => {
+    if (type === 'keydown') removed.push(fn);
+    realRemove(type, fn as EventListener, opts as boolean);
+  }) as typeof document.removeEventListener;
+
+  try {
+    const wrapper = open();
+    mounted.length = 0;
+    expect(added, 'the frame registers exactly one keydown listener').toHaveLength(1);
+    wrapper.unmount();
+    // The SAME function reference must come back off — removing a different
+    // one silently leaves the original attached.
+    expect(removed).toEqual(added);
+  } finally {
+    document.addEventListener = realAdd;
+    document.removeEventListener = realRemove;
+  }
 });
 
 test('the panel takes focus on mount, so the keyboard path works at all', () => {

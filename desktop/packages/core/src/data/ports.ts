@@ -124,6 +124,15 @@ export interface InterruptionEntry {
   kind: string;
   occurredAt: Date;
   durationS: number | null;
+  /**
+   * Whether enforcement stopped the escape. Exposed because a column nothing
+   * READS cannot be checked: `blocked` was written from P32A and selected
+   * nowhere, so hard-coding it — or inverting it — left every test, both
+   * smokes, typecheck and lint green. data-model.md calls this the field by
+   * which focus modes get evaluated, and the log is append-only, so a wrong
+   * value is unrecoverable after the fact.
+   */
+  blocked: boolean;
 }
 
 /**

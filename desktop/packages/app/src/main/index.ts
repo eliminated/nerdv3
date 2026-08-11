@@ -238,6 +238,21 @@ async function runSmokeFlow(win: BrowserWindow): Promise<boolean> {
       await wait(100);
     }
   };
+  /**
+   * Dispatches a click WITHOUT awaiting the renderer's answer.
+   *
+   * For the one click that destroys the window: `executeJavaScript` on a
+   * webContents that is torn down mid-call never settles, so awaiting it hangs
+   * the smoke forever — which it did, silently, until the run was killed by a
+   * timeout. A hang is the worst failure shape a check can have, because it
+   * looks like work.
+   */
+  const clickNoWait = (testId: string): void => {
+    void win.webContents
+      .executeJavaScript(`document.querySelector('[data-testid="${testId}"]').click()`)
+      .catch(() => undefined);
+  };
+
   /** Polls a native predicate to settle — for window flags, which change async. */
   const until = async (pred: () => boolean, timeoutMs = 4000): Promise<boolean> => {
     const deadline = Date.now() + timeoutMs;
@@ -436,14 +451,25 @@ async function runSmokeFlow(win: BrowserWindow): Promise<boolean> {
   // what proves the write crossed IPC — that the dialog closed proves only that
   // the dialog closed.
   check('the survey rating was persisted', detail.includes('Focus 4/5'), detail);
-  // And the refused exit is in the log, read back the same way. That the prompt
-  // closed proves only that the prompt closed; this proves the row exists.
+  /*
+   * And the refused exit is in the log, read back the same way — WITH ITS
+   * OUTCOME. Asserting only the label would pass identically for a refusal and
+   * a departure: `blocked` was write-only until P32A's review, so hard-coding
+   * or inverting it left every check in the repo green. The log is append-only,
+   * so a wrong value here can never be corrected afterwards.
+   */
   check('the refused exit was logged', detail.includes('Exit attempt'), detail);
+  check('...and recorded as REFUSED, not as a departure', detail.includes('stayed'), detail);
 
-  // THE SECURITY CHECK. Without a will-navigate handler, one line of injected
-  // script carries the preload bridge to an attacker-controlled origin, where
-  // the meta CSP no longer applies — an independent review demonstrated exactly
-  // that inside this app, reading the whole study history from a remote page.
+  /*
+   * 9. THE SECURITY CHECK, run BEFORE the leave path — which destroys the
+   * window, and a destroyed window cannot be asked where it navigated.
+   *
+   * Without a will-navigate handler, one line of injected script carries the
+   * preload bridge to an attacker-controlled origin, where the meta CSP no
+   * longer applies — an independent review demonstrated exactly that inside
+   * this app, reading the whole study history from a remote page.
+   */
   const before = (await js('location.href')) as string;
   await js(`try { location.href = 'http://127.0.0.1:9/'; } catch (e) {}`);
   await wait(400);
@@ -455,6 +481,42 @@ async function runSmokeFlow(win: BrowserWindow): Promise<boolean> {
 
   console.log('=== RENDERER DOM ===');
   console.log((await text()).trim());
+
+  /*
+   * 10. THE LEAVE PATH, end to end — the branch nothing else executes.
+   *
+   * `exit-leave` appears nowhere else in this package: the flow tests run
+   * against a fake gateway whose `completeExit` is a recorder, so four real
+   * production lines (the IPC forwarder, the preload method, the controller's
+   * approval gate, and `closeWindow`) could each be no-oped with the whole
+   * suite green. This drives them.
+   *
+   * A second focused session, closed for real: prompt → leave → survey → skip
+   * → the window actually closes. `destroy()` is what completeExit calls, so
+   * `isDestroyed()` is the honest observation. It goes LAST because nothing
+   * can run after it.
+   */
+  await click('nav-subjects');
+  await waitFor('start-session');
+  await click('start-session');
+  await waitFor('mode-prompt');
+  await click('mode-focus');
+  await waitFor('focus-timer');
+
+  win.close();
+  const secondPrompt = await waitFor('exit-prompt');
+  check('a second close raises the prompt again', secondPrompt, String(secondPrompt));
+
+  await click('exit-leave');
+  const surveyAfterLeave = await waitFor('survey-dialog');
+  check('leaving still asks for the survey first', surveyAfterLeave, String(surveyAfterLeave));
+  check('the window has NOT closed yet', !win.isDestroyed(), String(win.isDestroyed()));
+
+  // Not awaited: this click ends with the window destroyed (see clickNoWait).
+  clickNoWait('survey-skip');
+  const closed = await until(() => win.isDestroyed(), 8000);
+  check('skipping the survey completes the exit and the window closes', closed, 'still open');
+
   for (const f of failures) console.log(`  ! ${f}`);
   return failures.length === 0;
 }
@@ -768,6 +830,10 @@ export function start(bindings: AppBindings): void {
           blocked: a.blocked,
         }),
       push: () => pushSessionEvent(win.webContents, 'exit_attempt'),
+      // A dead or hung renderer cannot answer a prompt, so a close must not be
+      // blocked on one. `send` into a crashed webContents is a SILENT no-op —
+      // the doorbell would ring into nothing and the window would never close.
+      rendererAlive: () => !win.isDestroyed() && !win.webContents.isCrashed(),
       closeWindow: () => {
         if (!win.isDestroyed()) win.destroy();
       },
@@ -775,6 +841,27 @@ export function start(bindings: AppBindings): void {
     });
     win.on('close', (e) => {
       if (exiting.ctrl?.onCloseRequested() === true) e.preventDefault();
+    });
+
+    /*
+     * FAIL OPEN WHEN THE RENDERER DIES (focus-enforcement §2.3).
+     *
+     * Without this the window keeps whatever the session imposed — fullscreen,
+     * always-on-top, display awake — around a blank page nobody can answer,
+     * and the close handler keeps refusing. Releasing the restriction and the
+     * pending prompt turns an unrecoverable trap into an ordinary broken
+     * window the user can simply close.
+     */
+    const releaseForDeadRenderer = (why: string): void => {
+      console.error(`[nerdyapp] releasing focus restrictions: ${why}`);
+      exiting.ctrl?.releaseForDeadRenderer();
+      focused.mode?.sync(null);
+    };
+    win.webContents.on('render-process-gone', (_e, details) => {
+      releaseForDeadRenderer(`renderer gone (${details.reason})`);
+    });
+    win.on('unresponsive', () => {
+      releaseForDeadRenderer('renderer unresponsive');
     });
 
     if (isSmoke) {
@@ -832,6 +919,15 @@ export function start(bindings: AppBindings): void {
   });
 
   app.on('window-all-closed', () => {
+    /*
+     * The smoke closes the window ON PURPOSE, as its last check — and it still
+     * has a verdict to print and an exit code to choose. Quitting here took
+     * the process down mid-flow, so the run ended 0 with neither the final
+     * PASS line nor `=== SMOKE PASS ===` ever printed: a false green that
+     * would have reported success however the leave path failed. The smoke
+     * exits deliberately, via `app.exit`, or not at all.
+     */
+    if (isSmoke) return;
     if (process.platform !== 'darwin') app.quit();
   });
 }

@@ -106,6 +106,33 @@ test('the push surface is exactly one event, and its payload is exactly one key'
   expect(sent[0]?.payload['kind']).toBe('exit_attempt');
 });
 
+test('the push refuses a kind outside the closed vocabulary', () => {
+  /*
+   * Arity was pinned; the VALUE was not — so a string carrying an application
+   * name passed straight through to the renderer, byte-identical, while
+   * `Object.keys(payload) === ['kind']` stayed satisfied.
+   *
+   * `rules.ts` names this exact accident as the reason `KINDS` is a closed
+   * set: "the realistic accident is not malice, it is Phase 3's window watcher
+   * writing kind: app_switch_${slug(appName)}". That watcher is P32B, the next
+   * caller of this function. Fails if the assertion is dropped, which would
+   * make `shared/ipc.ts`'s promise that nothing here can carry a window title
+   * false again.
+   */
+  const sent: unknown[] = [];
+  const wc = { send: (_c: string, p: unknown) => sent.push(p) };
+
+  expect(() => pushSessionEvent(wc, 'app_switch_Discord — #dm with Alex')).toThrow();
+  expect(() => pushSessionEvent(wc, 'app_switch_chrome')).toThrow();
+  expect(sent, 'nothing reaches the renderer').toEqual([]);
+
+  // Every documented kind still passes — the check is a vocabulary, not a ban.
+  for (const kind of ['app_switch', 'exit_attempt', 'idle_timeout', 'device_locked']) {
+    expect(() => pushSessionEvent(wc, kind)).not.toThrow();
+  }
+  expect(sent).toHaveLength(4);
+});
+
 test('no channel name accepts a free-text field that could carry app identity', async () => {
   // The privacy line crosses the process boundary here for the first time
   // (data-model.md §3.6). The renderer may say THAT the user was distracted;

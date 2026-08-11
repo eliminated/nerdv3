@@ -1,8 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, type Component } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch, type Component } from 'vue';
 
 import type { SubjectRow } from '@nerdyapp/core';
-import { ActiveSession } from '@nerdyapp/core/domain';
 
 import { useStore } from '../data/store.js';
 import ExitPrompt from '../session/ExitPrompt.vue';
@@ -117,11 +116,25 @@ const pendingExit = ref(false);
  */
 const exitApproved = ref(false);
 
-/** Elapsed time for the prompt's copy — a clock, from the snapshot (E2). */
-const exitElapsedMs = computed(() => {
+/** The live snapshot, or null. The prompt owns its own clock from this (E2). */
+const liveSnapshot = computed(() => {
   const state = store.activeSession.state.value;
-  const snapshot = state.status === 'ready' ? state.value : null;
-  return snapshot === null ? 0 : ActiveSession.restore(snapshot).elapsedMs(new Date());
+  return state.status === 'ready' ? state.value : null;
+});
+
+/**
+ * A prompt cannot outlive the session it is about.
+ *
+ * Without this the dialog stayed up after the session ended by any other
+ * route, and answering it wrote NO row — a prompt shown and answered with
+ * nothing recorded, which is precisely the E5 violation the exit flow exists
+ * to prevent. Leaving from that stale prompt did nothing at all: main had no
+ * pending prompt to resolve and no session to end.
+ */
+watch(liveSnapshot, (snapshot) => {
+  if (snapshot === null) {
+    pendingExit.value = false;
+  }
 });
 
 async function keepStudying(): Promise<void> {
@@ -285,8 +298,8 @@ function skipSurvey(): void {
     <SurveyDialog v-if="surveyFor !== null" @save="submitSurvey" @skip="skipSurvey" />
 
     <ExitPrompt
-      v-if="pendingExit"
-      :elapsed-ms="exitElapsedMs"
+      v-if="pendingExit && liveSnapshot !== null"
+      :snapshot="liveSnapshot"
       @stay="keepStudying"
       @leave="leaveSession"
     />

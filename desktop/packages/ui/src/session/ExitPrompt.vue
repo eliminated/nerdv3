@@ -1,5 +1,8 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, onMounted, onUnmounted, ref } from 'vue';
+
+import type { ActiveSessionSnapshot } from '@nerdyapp/core';
+import { ActiveSession } from '@nerdyapp/core/domain';
 
 import ModalFrame from '../dialogs/ModalFrame.vue';
 import { hhmmss } from '../data/format.js';
@@ -17,10 +20,36 @@ import { hhmmss } from '../data/format.js';
  * and honest arithmetic beats an invented countdown.
  */
 
-const props = defineProps<{ elapsedMs: number }>();
+/**
+ * Takes the SNAPSHOT and owns its own clock, exactly as FocusBar does.
+ *
+ * It used to take a precomputed `elapsedMs`, and that number was wrong: the
+ * shell derived it in a `computed` whose only reactive dependency was the
+ * session resource, so `new Date()` never re-evaluated. The first prompt
+ * showed the right figure; every later one — including the second close
+ * attempt, which is exactly the case friction exists for — showed the elapsed
+ * time of the FIRST. Decision E2 chose elapsed over a countdown because honest
+ * arithmetic beats an invented number, and a frozen elapsed is an invented
+ * number.
+ */
+const props = defineProps<{ snapshot: ActiveSessionSnapshot }>();
 const emit = defineEmits<{ stay: []; leave: [] }>();
 
-const elapsedLine = computed(() => hhmmss(props.elapsedMs));
+const now = ref(Date.now());
+let ticker: ReturnType<typeof setInterval> | undefined;
+onMounted(() => {
+  ticker = setInterval(() => {
+    now.value = Date.now();
+  }, 500);
+});
+onUnmounted(() => {
+  if (ticker !== undefined) clearInterval(ticker);
+});
+
+// A clock, not a counter: recomputed from the session's own timestamps.
+const elapsedLine = computed(() =>
+  hhmmss(ActiveSession.restore(props.snapshot).elapsedMs(new Date(now.value))),
+);
 </script>
 
 <template>
