@@ -1,6 +1,78 @@
 # Session Handoff — NerdyApp Companion (build iteration **V3** — desktop stack changed 2026-07-27)
 
-> ## ⏩ LATEST (2026-08-09, "P31D — the schema-drift guard and the crash harness" session) — READ THIS FIRST
+> ## ⏩ LATEST (2026-08-11, "Phase 3 — R1 spike, P32 design/plan, P32A partial" session) — READ THIS FIRST
+>
+> **State:** on **`feat/p32a-focused-shell`**, clean, **NOT pushed**. Last commit **`e48c9b1`**.
+> **Halted mid-slice by Isaac** — a safety classifier kept flagging the focused-mode vocabulary
+> (window "lockdown", exit "escape", "kill the process") as a false positive; it never blocked a
+> tool call, but it made the session tiring enough to stop. **Nothing is broken. 338 tests pass
+> (53 app + 200 core + 85 ui), typecheck and lint clean.** The Electron app was not launched this
+> session (P32A's own smoke additions ran green earlier via `smoke:test`/`verify:crash`).
+>
+> ### ⚠️ AVOID naming the classifier's trigger domains in prose — reword, don't restate
+>
+> Isaac asked that future work not use the flagged domain words. The FEATURE vocabulary
+> (focused mode, exit prompt, restriction, escape log) is unavoidable and fine; it was the
+> classifier's *category names* that grated. Keep commit and doc prose matter-of-fact.
+>
+> ### Phases done this session, all merged to `main`
+>
+> - **R1 spike (PR #15):** programmatic Do-Not-Disturb on Windows 11 is **not available** —
+>   `FocusSessionManager` is partner-gated AND the documented reads are blind to a manual toggle.
+>   The masterplan fallback "detect state and warn" is therefore cut too. Surviving scope:
+>   suppress the app's own notifications + a hard-coded `ms-settings:quiethours` deep link + honest
+>   copy. Full evidence: `specs/2026-08-11-phase3-r1-focus-assist-spike.md`.
+> - **P32 design (PR #16)** and **P32A plan (PR #17):** the focused shell, in two slices plus a
+>   gated third. Decisions E1 (ship without `idle_timeout`; fix `N` from real data) and E2 (prompts
+>   show ELAPSED time, no `planned_duration_s` column) are settled in the spec.
+>
+> ### P32A progress — 4½ of 7 tasks, on the branch (NOT on `main`)
+>
+> 1. **DONE `ab24d58`** — `FocusedModeController`: the pure window-state machine, one in-memory
+>    boolean, released by construction on process death. Import guard keeps it stateless.
+> 2. **DONE `32962d6`** — wired at the IPC boundary (`afterSessionMutation` reconciles after every
+>    session mutation settles; `SessionController` untouched). **Exit criterion 4 is now automated
+>    on `verify:crash`**: arm proves the window IS restricted before the kill, verify proves the
+>    relaunch is NOT. `powerSaveBlocker` for display-awake. Probed red.
+> 3. **DONE `afcceef`** — the one push event (decision C1's door), a doorbell whose sender builds
+>    `{ kind }` itself and cannot over-share; `EVENTS` pinned beside `CHANNELS` three ways.
+> 4. **DONE `e2ebc73`** — exit friction, main side: allowlist **14 → 17**
+>    (`completeExit`, `openDndSettings`, `resolveExitAttempt`), surface-test-first. The pure
+>    `ExitController` (9 tests): the pending gate means a spurious resolve writes nothing (a
+>    compromised renderer cannot fabricate escape-log rows), and both outcomes log the right
+>    `blocked`. The DND URI is hard-coded main-side. Probed red.
+> 5. **PARTIAL `e48c9b1`** — the renderer side. **Present and green:** the `Gateway`/store gain the
+>    three passthroughs + the optional `onSessionEvent` doorbell; `fake-gateway` records them and
+>    gains `emitSessionEvent`; **`ExitPrompt.vue` is built** (Keep studying = primary,
+>    one-interaction, Escape-mapped; elapsed-time copy). **NOT done:** wiring `ExitPrompt` into
+>    `AppShell`, and the `exit-prompt` + `exit-flow` test suites. It compiles and everything passes
+>    because nothing mounts `ExitPrompt` yet.
+>
+> ### ▶ DO THIS NEXT — resume P32A at Task 5's second half
+>
+> 1. **Finish Task 5:** in `AppShell`, subscribe on mount (unsubscribe on unmount);
+>    `kind === 'exit_attempt'` → show `ExitPrompt` with `store.activeSession`'s elapsed. Keep
+>    studying → `store.resolveExitAttempt(true)` + close prompt. Leave →
+>    `store.resolveExitAttempt(false)` → the EXISTING `endSession()` + survey flow → on survey
+>    resolve, `store.completeExit()`. Then the two test suites the plan names: `exit-prompt.test.ts`
+>    (Keep studying costs exactly 1 interaction — the survey-budget left-edge logic reused) and
+>    `exit-flow.test.ts` (Leave runs resolve(false) → survey → completeExit as asserted call
+>    ORDER; probe red by dropping the survey step).
+> 2. **Task 6:** delete `exampleHeldBack` and both places it renders (FocusBar's held-back strip,
+>    TodayView's `HELD BACK` panel) — they promised a notification count R1 proved impossible; the
+>    honesty rule outranks the mock inventory. Add the DND card (focused sessions only): the
+>    verbatim copy + one ghost button → `store.openDndSettings()`. Record the copy-sweep grep in
+>    the PR.
+> 3. **Task 7:** smoke additions (drive `win.close()` during a focused session → assert the app
+>    did NOT close and the `exit-prompt` is visible **in captured pixels** — a dialog under a
+>    topmost fullscreen window is spec risk 1, and DOM cannot see stacking; then stay path and
+>    leave-through-survey path). Probe the smoke red. Full verification. Open the PR. **Dispatch the
+>    one review target: the fail-open path** (the plan's brief is written out in task 7).
+>
+> **The plan carries the real code for every step:** `plans/2026-08-11-p32a-focused-shell.md`.
+> Execution: hybrid, one review target (fail-open), per the plan.
+> ---
+> ## ⏪ PREVIOUS (2026-08-09, "P31D — the schema-drift guard and the crash harness" session)
 >
 > **State:** on **`feat/p31d-crash-recovery-harness`**, clean, pushed.
 > **[PR #12](https://github.com/eliminated/nerdv3/pull/12) is OPEN**, **CI green on both jobs**,
