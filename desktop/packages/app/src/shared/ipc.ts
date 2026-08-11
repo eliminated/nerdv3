@@ -43,6 +43,17 @@
  * `saveSurvey` refuses any session that did not end normally, at the data
  * layer, so the dialog cannot talk core into a row.
  *
+ * P32A WIDENED IT FOURTEEN TO SEVENTEEN, for exit friction. All three are
+ * FORWARDERS whose preconditions live in main, out of the renderer's reach:
+ * `resolveExitAttempt` carries one boolean and writes nothing unless main
+ * itself showed a prompt (so the renderer cannot fabricate escape-log rows);
+ * `completeExit` takes nothing and closes nothing unless the exit was approved
+ * and the session already ended; `openDndSettings` takes nothing and opens a
+ * URI hard-coded in main — a renderer-supplied URL into openExternal would be
+ * the P31B navigation exploit with an extra step. Still no channel that lets
+ * the renderer name an event kind: `resolveExitAttempt`'s kind is fixed by the
+ * handler, and `blocked` is derived from the boolean, not carried.
+ *
  * (That last sentence names no table, deliberately. The write-confinement
  * guard scans raw source, so a comment quoting the table name reads to it as a
  * real reach — it fires on false positives by design, because a guard that
@@ -50,6 +61,7 @@
  */
 export const CHANNELS = [
   'backupDatabase',
+  'completeExit',
   'createSubject',
   'deleteSubject',
   'endSession',
@@ -58,6 +70,8 @@ export const CHANNELS = [
   'listSubjects',
   'loadSessionDetail',
   'logSelfReport',
+  'openDndSettings',
+  'resolveExitAttempt',
   'saveSurvey',
   'setSubjectArchived',
   'startSession',

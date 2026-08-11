@@ -22,6 +22,7 @@ test('the allowlist is exactly the operations this build supports', () => {
   // deliberately edits this list — in front of a reviewer.
   expect([...CHANNELS]).toEqual([
     'backupDatabase',
+    'completeExit',
     'createSubject',
     'deleteSubject',
     'endSession',
@@ -30,6 +31,8 @@ test('the allowlist is exactly the operations this build supports', () => {
     'listSubjects',
     'loadSessionDetail',
     'logSelfReport',
+    'openDndSettings',
+    'resolveExitAttempt',
     'saveSurvey',
     'setSubjectArchived',
     'startSession',
@@ -66,6 +69,7 @@ test('main registers a handler for exactly the allowlisted channels', () => {
     repositories: repos,
     controller: new SessionController(repos),
     backup: null,
+    exit: null,
   });
   expect(registered.sort()).toEqual(CHANNELS.map(channelName).sort());
 });

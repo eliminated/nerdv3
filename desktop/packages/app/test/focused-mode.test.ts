@@ -168,6 +168,7 @@ test('every session mutation reconciles the window, even when it fails', async (
     repositories: repos,
     controller: new SessionController(repos),
     backup: null,
+    exit: null,
     afterSessionMutation: () => {
       syncs += 1;
     },

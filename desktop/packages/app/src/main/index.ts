@@ -1,10 +1,11 @@
 import { join } from 'node:path';
 
 import { SchemaDriftError, type Repositories } from '@nerdyapp/core';
-import { app, BrowserWindow, dialog, ipcMain, powerSaveBlocker } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, powerSaveBlocker, shell } from 'electron';
 
+import { ExitController } from './exit-friction.js';
 import { FocusedModeController } from './focused-mode.js';
-import { registerIpc } from './ipc.js';
+import { pushSessionEvent, registerIpc } from './ipc.js';
 import { SessionController } from './session-controller.js';
 
 /**
@@ -632,12 +633,12 @@ export function start(bindings: AppBindings): void {
     });
 
     const controller = new SessionController(opened.repositories);
-    // Late-bound in a holder: the window (and so the FocusWindow) does not
-    // exist yet when the handlers are registered, but the reconciliation
-    // closure must already close over wherever it will live. Until the window
-    // is built, sync reconciles against nothing — and no session can exist
-    // before the window either.
+    // Late-bound in holders: the window does not exist yet when the handlers
+    // are registered, but the closures must already close over wherever the
+    // controllers will live. Until the window is built, both are no-ops
+    // against nothing — and no session can exist before the window either.
     const focused: { mode?: FocusedModeController } = {};
+    const exiting: { ctrl?: ExitController } = {};
 
     // Registered BEFORE the window exists, so the renderer cannot invoke a
     // channel that has no handler yet.
@@ -648,6 +649,12 @@ export function start(bindings: AppBindings): void {
       repositories: opened.repositories,
       controller,
       afterSessionMutation: () => focused.mode?.sync(controller.snapshot()),
+      exit: {
+        resolveExitAttempt: async (stay) => exiting.ctrl?.resolveExitAttempt(stay),
+        completeExit: () => exiting.ctrl?.completeExit(),
+        // Hard-coded, verified on this build in the R1 spike. Not a parameter.
+        openDndSettings: () => void shell.openExternal('ms-settings:quiethours'),
+      },
       backup:
         opened.backupTo === undefined
           ? null
@@ -697,6 +704,33 @@ export function start(bindings: AppBindings): void {
     });
     app.on('will-quit', () => {
       focused.mode?.dispose();
+    });
+
+    /*
+     * Exit friction (P32A task 4). The gates live in the ExitController; this
+     * is only the plumbing: the OS close event asks it, the doorbell rings the
+     * renderer, and `closeWindow` uses destroy() rather than close() — close()
+     * would re-enter this very handler, and although the controller would let
+     * the second pass through, destroy() states the intent: the decision was
+     * already made, there is nothing left to intercept.
+     */
+    exiting.ctrl = new ExitController({
+      snapshot: () => controller.snapshot(),
+      logExitAttempt: (a) =>
+        opened.repositories.interruptions.logSessionEvent({
+          sessionId: a.sessionId,
+          kind: 'exit_attempt',
+          occurredAt: a.occurredAt,
+          blocked: a.blocked,
+        }),
+      push: () => pushSessionEvent(win.webContents, 'exit_attempt'),
+      closeWindow: () => {
+        if (!win.isDestroyed()) win.destroy();
+      },
+      now: () => new Date(),
+    });
+    win.on('close', (e) => {
+      if (exiting.ctrl?.onCloseRequested() === true) e.preventDefault();
     });
 
     if (isSmoke) {

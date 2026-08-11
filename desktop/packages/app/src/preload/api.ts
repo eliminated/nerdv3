@@ -85,6 +85,16 @@ export function createApi(invoke: Invoke, subscribe: Subscribe) {
     saveSurvey: (draft: SurveyFields): Promise<void> => call('saveSurvey', draft),
 
     /**
+     * The exit-friction flow (P32A). All three are forwarders whose gates live
+     * in main: no prompt pending → resolve writes nothing; no approval or a
+     * live session → completeExit closes nothing; and the DND URI is
+     * hard-coded main-side, so this surface cannot open anything else.
+     */
+    resolveExitAttempt: (stay: boolean): Promise<void> => call('resolveExitAttempt', stay),
+    completeExit: (): Promise<void> => call('completeExit'),
+    openDndSettings: (): Promise<void> => call('openDndSettings'),
+
+    /**
      * The push surface: a doorbell from main, `{ kind }` and nothing else
      * (P32A, decision C1's one deliberate door). Returns unsubscribe.
      */

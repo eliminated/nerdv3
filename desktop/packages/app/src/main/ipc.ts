@@ -34,6 +34,18 @@ export interface IpcRegistrar {
    * wrong.
    */
   afterSessionMutation?: () => void;
+  /**
+   * The exit-friction flow (P32A task 4). Injected because it owns the window
+   * and the escape log; null in contexts with no window to close (the surface
+   * test). The handlers below only forward — every precondition (the pending
+   * gate, the approval gate) lives in the ExitController, in main, where the
+   * renderer cannot reach around it.
+   */
+  exit: {
+    resolveExitAttempt: (stay: boolean) => Promise<void>;
+    completeExit: () => void;
+    openDndSettings: () => void;
+  } | null;
 }
 
 /**
@@ -163,6 +175,17 @@ export function registerIpc(reg: IpcRegistrar): void {
     // end normally, and refuses a second row for the same session — both are
     // the data layer's job, inside a transaction, not the dialog's.
     saveSurvey: (draft) => repos.surveys.save(asSurveyFields(draft)),
+
+    // ── Exit friction (P32A). Forwarders only: the gates live in main. ──────
+    // `=== true` for the same reason as listSubjects: anything else the
+    // renderer sends means "leave", the destructive-shaped answer, so the
+    // coercion must not be able to manufacture a refusal.
+    resolveExitAttempt: async (stay) => reg.exit?.resolveExitAttempt(stay === true),
+    completeExit: () => Promise.resolve(reg.exit?.completeExit()),
+    // The URI lives in main, hard-coded. A channel that forwarded a
+    // renderer-supplied URL into shell.openExternal would be the P31B
+    // navigation exploit with an extra step.
+    openDndSettings: () => Promise.resolve(reg.exit?.openDndSettings()),
   };
 
   // The three mutations that can change what session is live. `Channel`-typed,
