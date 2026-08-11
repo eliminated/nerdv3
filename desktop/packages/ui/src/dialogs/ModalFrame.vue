@@ -75,6 +75,21 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+/*
+ * THE LAYERING CONTRACT: shell 0 · session overlay 100 · dialogs 200.
+ *
+ * A modal is topmost by definition — it is the thing the user must answer.
+ * At z-index 50 this sat BELOW FocusBar's session overlay (100), so the exit
+ * prompt, the only dialog ever raised while a session is live, rendered
+ * completely invisible: present in the DOM, queryable by every test, and
+ * painted underneath. Closing the window would have looked like the app
+ * hanging.
+ *
+ * No DOM assertion can see that. It was caught by the smoke's pixel check
+ * reading an undimmed 243 where the scrim should have washed the ground to
+ * ~154 — the second real defect that check has found, and the reason it
+ * exists.
+ */
 .scrim {
   position: fixed;
   inset: 0;
@@ -82,7 +97,7 @@ onUnmounted(() => {
   align-items: center;
   justify-content: center;
   background: color-mix(in srgb, var(--na-ink) 42%, transparent);
-  z-index: 50;
+  z-index: 200;
 }
 
 .panel {

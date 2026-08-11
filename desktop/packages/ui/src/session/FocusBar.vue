@@ -177,6 +177,8 @@ async function reportDistraction(): Promise<void> {
 .focus-bar {
   position: fixed;
   inset: 0;
+  /* Layering contract: shell 0 · session overlay 100 · dialogs 200. Dialogs
+     must stay above this, or the exit prompt renders underneath it. */
   z-index: 100;
   display: flex;
   flex-direction: column;

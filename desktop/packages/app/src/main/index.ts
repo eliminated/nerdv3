@@ -170,6 +170,37 @@ function hardenNavigation(): void {
  * list, and so does the real crash-recovery kill test — no scripted flow
  * substitutes for pulling the power on a running process.
  */
+/**
+ * The red channel of one composited pixel — the project's only way to assert
+ * something the DOM cannot see.
+ *
+ * WAITS FOR A REAL PAINT FIRST. `capturePage` returns the last COMPOSITED
+ * frame, and a dialog is in the DOM before it is on the screen: the first
+ * version of the scrim check read 154 on one run and 243 on the next, at the
+ * same coordinate, on the same build. A flaky visual assertion is worse than
+ * none — it teaches everyone to re-run until green.
+ *
+ * Two animation frames (the first fires before the new frame is composited)
+ * plus a settle. Deliberately NOT a retry loop that stops when the pixel looks
+ * right, which would be unfailable by construction.
+ */
+async function sampleRed(
+  win: BrowserWindow,
+  js: (expr: string) => Promise<unknown>,
+  x: number,
+  y: number,
+): Promise<number> {
+  await js(`new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))`);
+  await new Promise((r) => setTimeout(r, 400));
+  const shot = await win.webContents.capturePage();
+  const { width } = shot.getSize();
+  // `toBitmap`, not `getBitmap`: the latter hands back a view onto memory the
+  // compositor may reuse, and is typed `void` in these Electron typings.
+  const bitmap = shot.toBitmap();
+  // Electron's bitmap is BGRA.
+  return bitmap[(y * width + x) * 4 + 2] ?? 255;
+}
+
 async function runSmokeFlow(win: BrowserWindow): Promise<boolean> {
   const failures: string[] = [];
 
@@ -307,6 +338,40 @@ async function runSmokeFlow(win: BrowserWindow): Promise<boolean> {
   )) ?? '') as string;
   check('the distraction count reads ×1', countText.includes('×1'), countText);
 
+  /*
+   * 6b. EXIT FRICTION. Ask the OS to close the window mid-session.
+   *
+   * This is the one check that exercises the whole loop through a real
+   * `close` event: interception in main, the doorbell, the renderer's prompt,
+   * the answer coming back, and the row landing in the log.
+   */
+  win.close();
+  const promptUp = await waitFor('exit-prompt');
+  check('closing during a focused session is intercepted, not obeyed', promptUp, String(promptUp));
+  check('the window is still open', !win.isDestroyed(), String(win.isDestroyed()));
+
+  /*
+   * And the prompt is VISIBLE OVER the fullscreen topmost window (spec risk 1).
+   * DOM cannot see stacking: a dialog painted beneath a topmost window is
+   * present, queryable, and invisible — the app would simply look hung. The
+   * scrim dims the ground to ~154, so a light pixel here means nothing is
+   * covering the window.
+   */
+  const promptRed = await sampleRed(win, js, 40, 300);
+  check(
+    'the exit prompt is actually visible over the focused window',
+    promptRed < 200,
+    `pixel(40,300) red=${String(promptRed)} (an undimmed 243 means the dialog is not on top)`,
+  );
+
+  // Keep studying: the session survives, and the refusal is logged.
+  await click('exit-stay');
+  check(
+    'the session survives a refused exit',
+    (await js('document.querySelector(\'[data-testid="focus-timer"]\') !== null')) as boolean,
+    await text(),
+  );
+
   // 7. End. The survey opens on the End click itself, and is answered in two
   // interactions — the same budget the component tests count mechanically.
   await click('end');
@@ -329,36 +394,12 @@ async function runSmokeFlow(win: BrowserWindow): Promise<boolean> {
    * reported "the background isn't dimmed" turned out to be a misreading of a
    * screenshot, and nothing in the suite could settle it either way.
    */
-  {
-    /*
-     * WAIT FOR A REAL PAINT FIRST. `capturePage` returns the last COMPOSITED
-     * frame, and the dialog is in the DOM before it is on the screen — the
-     * first version of this check read 154 one run and 243 the next, at the
-     * same coordinate, on the same build. A flaky visual assertion is worse
-     * than none: it teaches everyone to re-run until green.
-     *
-     * Two animation frames, because the first fires before the new frame is
-     * composited, plus a settle. Deliberately NOT a retry loop that stops when
-     * the pixel looks right — that would be unfailable by construction.
-     */
-    await js(
-      `new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))`,
-    );
-    await wait(400);
-    const shot = await win.webContents.capturePage();
-    const { width } = shot.getSize();
-    // `toBitmap`, not `getBitmap`: the latter hands back a view onto memory the
-    // compositor may reuse, and is typed `void` in these Electron typings.
-    const bitmap = shot.toBitmap();
-    const i = (300 * width + 40) * 4;
-    // Electron's bitmap is BGRA.
-    const red = bitmap[i + 2] ?? 255;
-    check(
-      'the modal scrim actually dims the window',
-      red < 200,
-      `pixel(40,300) red=${String(red)} (undimmed ground is 243, a 42% wash is ~154)`,
-    );
-  }
+  check(
+    'the modal scrim actually dims the window',
+    (await sampleRed(win, js, 40, 300)) < 200,
+    `pixel(40,300) red=${String(await sampleRed(win, js, 40, 300))} ` +
+      `(undimmed ground is 243, a 42% wash is ~154)`,
+  );
   await click('focus-4');
   await click('survey-save');
 
@@ -395,6 +436,9 @@ async function runSmokeFlow(win: BrowserWindow): Promise<boolean> {
   // what proves the write crossed IPC — that the dialog closed proves only that
   // the dialog closed.
   check('the survey rating was persisted', detail.includes('Focus 4/5'), detail);
+  // And the refused exit is in the log, read back the same way. That the prompt
+  // closed proves only that the prompt closed; this proves the row exists.
+  check('the refused exit was logged', detail.includes('Exit attempt'), detail);
 
   // THE SECURITY CHECK. Without a will-navigate handler, one line of injected
   // script carries the preload bridge to an attacker-controlled origin, where
