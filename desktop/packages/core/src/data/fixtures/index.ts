@@ -288,6 +288,7 @@ export class FixtureSessionRepository implements SessionRepository {
         kind: r.kind,
         occurredAt: toDate(r.occurredAtS),
         durationS: r.durationS,
+        blocked: r.blocked,
       })),
       focusRating: survey?.focusRating ?? null,
       comprehensionRating: survey?.comprehensionRating ?? null,

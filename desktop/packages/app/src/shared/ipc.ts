@@ -43,6 +43,17 @@
  * `saveSurvey` refuses any session that did not end normally, at the data
  * layer, so the dialog cannot talk core into a row.
  *
+ * P32A WIDENED IT FOURTEEN TO SEVENTEEN, for exit friction. All three are
+ * FORWARDERS whose preconditions live in main, out of the renderer's reach:
+ * `resolveExitAttempt` carries one boolean and writes nothing unless main
+ * itself showed a prompt (so the renderer cannot fabricate escape-log rows);
+ * `completeExit` takes nothing and closes nothing unless the exit was approved
+ * and the session already ended; `openDndSettings` takes nothing and opens a
+ * URI hard-coded in main — a renderer-supplied URL into openExternal would be
+ * the P31B navigation exploit with an extra step. Still no channel that lets
+ * the renderer name an event kind: `resolveExitAttempt`'s kind is fixed by the
+ * handler, and `blocked` is derived from the boolean, not carried.
+ *
  * (That last sentence names no table, deliberately. The write-confinement
  * guard scans raw source, so a comment quoting the table name reads to it as a
  * real reach — it fires on false positives by design, because a guard that
@@ -50,6 +61,7 @@
  */
 export const CHANNELS = [
   'backupDatabase',
+  'completeExit',
   'createSubject',
   'deleteSubject',
   'endSession',
@@ -58,6 +70,8 @@ export const CHANNELS = [
   'listSubjects',
   'loadSessionDetail',
   'logSelfReport',
+  'openDndSettings',
+  'resolveExitAttempt',
   'saveSurvey',
   'setSubjectArchived',
   'startSession',
@@ -69,6 +83,32 @@ export type Channel = (typeof CHANNELS)[number];
 
 /** Prefixed so a channel can never collide with Electron's own. */
 export const channelName = (c: Channel): string => `nerdy:${c}`;
+
+/**
+ * THE PUSH SURFACE — main → renderer, subscribe-only (P32A, the C1 door).
+ *
+ * Enumerated beside CHANNELS and pinned the same three ways, because it is the
+ * same kind of thing: capability crossing the process boundary. It stayed
+ * empty for two whole plans on purpose — every mutation was renderer-initiated,
+ * so a listener surface would have shipped with no producer. Phase 3's
+ * focus-loss detection is the first real producer, exactly as decision C1
+ * predicted.
+ *
+ * A push is a DOORBELL, not a data channel: the payload is `{ kind }` from the
+ * closed vocabulary and nothing else. The renderer re-reads whatever it needs
+ * through the invoke allowlist above. That is what keeps the privacy line
+ * unmoved — nothing here can carry a window title, because nothing here can
+ * carry anything but one bare token.
+ */
+export const EVENTS = ['sessionEvent'] as const;
+
+export type PushEvent = (typeof EVENTS)[number];
+
+export const eventName = (e: PushEvent): string => `nerdy:evt:${e}`;
+
+export interface SessionEventPush {
+  readonly kind: string;
+}
 
 /**
  * Errors cross the boundary as a VALUE, never as a thrown error (decision B6).

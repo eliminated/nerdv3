@@ -108,17 +108,17 @@ export const exampleBadges: readonly ExampleBadge[] = [
   { name: 'Deep Focus ×50', desc: '50 focused sessions completed' },
 ];
 
-/**
- * Identity-free by design: the log records the KIND of event, never which
- * application was involved (data-model.md §3.6). A placeholder promising
- * per-app counts would advertise exactly the capability the privacy line
- * forbids — and placeholders become specifications if nobody stops them.
+/*
+ * `exampleHeldBack` was DELETED in P32A, not merely unstamped.
+ *
+ * It promised counts of notifications the app had held back while you focused.
+ * The R1 spike proved Windows 11 grants no way to suppress another app's
+ * notifications and no way to read the Do-Not-Disturb state either, so that
+ * number can never exist — and a stamped placeholder is still a promise about
+ * what the app will one day do. The honesty rule outranks the mock inventory:
+ * placeholders become specifications if nobody stops them, and this one was
+ * specifying something impossible.
  */
-export const exampleHeldBack: readonly { kind: string; count: string }[] = [
-  { kind: 'Notifications', count: '13' },
-  { kind: 'Focus-loss prompts', count: '4' },
-  { kind: 'Exit attempts', count: '1' },
-];
 
 export const exampleScheduleBlocks: readonly ExampleScheduleBlock[] = [
   { day: 0, startH: 9, hours: 1.5, title: 'Ochem — mechanisms', mode: 'Focus' },

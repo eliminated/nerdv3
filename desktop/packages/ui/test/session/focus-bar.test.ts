@@ -63,3 +63,32 @@ test('End is latched for the duration of the await', async () => {
   await end.trigger('click');
   expect((end.element as HTMLButtonElement).disabled).toBe(true);
 });
+
+test('a focused session offers the settings link, with honest copy', async () => {
+  // R1 proved Windows grants no way to turn Do Not Disturb on, and no way to
+  // read whether it is on. So this card claims NOTHING — it says what the app
+  // cannot do and points at the place that can. Fails if the copy ever grows a
+  // claim, or if the button stops reaching the gateway.
+  const { wrapper, store, fake } = mountWithStore(FocusBar);
+  const id = await fake.repos.subjects.create({ name: 'Physics' });
+  await store.startSession(id, 'focused');
+  await settle(wrapper);
+
+  expect(wrapper.text()).toContain("Windows doesn't let apps turn on Do Not Disturb");
+  await wrapper.find('[data-testid="open-dnd"]').trigger('click');
+  await settle(wrapper);
+  expect(fake.calls.filter((c) => c === 'openDndSettings')).toHaveLength(1);
+});
+
+test('a PLAIN session offers no settings link at all', async () => {
+  // Fails if the mode gate is dropped: a Normal session would advertise a
+  // Do-Not-Disturb step nobody asked for, in a mode that never claimed to
+  // quiet anything.
+  const { wrapper, store, fake } = mountWithStore(FocusBar);
+  const id = await fake.repos.subjects.create({ name: 'Physics' });
+  await store.startSession(id, 'plain');
+  await settle(wrapper);
+
+  expect(wrapper.find('[data-testid="open-dnd"]').exists()).toBe(false);
+  expect(wrapper.text()).not.toContain('Do Not Disturb');
+});

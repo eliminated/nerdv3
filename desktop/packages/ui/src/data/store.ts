@@ -39,6 +39,15 @@ export interface Store {
   saveSurvey(draft: SurveyDraft): Promise<boolean>;
 
   backupDatabase(): Promise<string | null | undefined>;
+
+  // ── Focused mode (P32A). Invalidate nothing: the exit rows land in a
+  // session detail nobody has open while the prompt is up, and P32B's push
+  // freshness is the doorbell's job, not these mutations'. ─────────────────
+  resolveExitAttempt(stay: boolean): Promise<void>;
+  completeExit(): Promise<void>;
+  openDndSettings(): Promise<void>;
+  /** Subscribe to main's doorbell. A gateway without pushes never rings. */
+  onSessionEvent(cb: (e: { kind: string }) => void): () => void;
 }
 
 /**
@@ -190,6 +199,17 @@ export function createStore(gateway: Gateway): Store {
       runOk(() => gateway.saveSurvey(draft), [sessionDetail(draft.sessionId)]),
 
     backupDatabase: () => run(() => gateway.backupDatabase(), []),
+
+    resolveExitAttempt: async (stay) => {
+      await run(() => gateway.resolveExitAttempt(stay), []);
+    },
+    completeExit: async () => {
+      await run(() => gateway.completeExit(), []);
+    },
+    openDndSettings: async () => {
+      await run(() => gateway.openDndSettings(), []);
+    },
+    onSessionEvent: (cb) => gateway.onSessionEvent?.(cb) ?? (() => undefined),
   };
 }
 

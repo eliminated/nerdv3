@@ -65,4 +65,22 @@ export interface Gateway {
 
   /** Resolves to the chosen path, or null if the user cancelled. */
   backupDatabase(): Promise<string | null>;
+
+  // ── Focused mode (P32A) ────────────────────────────────────────────────
+  /** The user's answer to the exit prompt. `stay = true` refuses the exit. */
+  resolveExitAttempt(stay: boolean): Promise<void>;
+  /** "The survey is done — actually close now." Gated in main on approval. */
+  completeExit(): Promise<void>;
+  /** Opens Windows' Do Not Disturb settings. The URI lives in main. */
+  openDndSettings(): Promise<void>;
+
+  /**
+   * The one push surface (decision C1): a doorbell from main carrying `{ kind }`
+   * and nothing else. Returns unsubscribe.
+   *
+   * OPTIONAL, so the fixture executable and every component test that mounts
+   * without a real preload keep working — the shell treats its absence as "no
+   * pushes will ever arrive", which is true of those builds.
+   */
+  onSessionEvent?(cb: (e: { kind: string }) => void): () => void;
 }

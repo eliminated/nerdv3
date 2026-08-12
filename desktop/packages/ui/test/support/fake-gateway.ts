@@ -31,6 +31,8 @@ export interface FakeGateway {
   /** Advance the clock the fixtures and sessions see, in milliseconds. */
   advance(ms: number): void;
   now(): Date;
+  /** Rings the renderer-side doorbell exactly as a main-process push would. */
+  emitSessionEvent(kind: string): void;
 }
 
 export function createFakeGateway(startAtMs = 1_700_000_000_000): FakeGateway {
@@ -38,6 +40,7 @@ export function createFakeGateway(startAtMs = 1_700_000_000_000): FakeGateway {
   const now = (): Date => new Date(clockMs);
   const repos = createFixtureRepositories(now);
   const calls: string[] = [];
+  const listeners = new Set<(e: { kind: string }) => void>();
   let current: ActiveSession | null = null;
 
   const record = (name: string): void => {
@@ -159,6 +162,23 @@ export function createFakeGateway(startAtMs = 1_700_000_000_000): FakeGateway {
       // happened.
       return null;
     },
+
+    // ── Focused mode (P32A). Recorded so a flow test can assert call ORDER —
+    // the survey must resolve before completeExit, and the recording is what
+    // makes that ordering observable rather than assumed. ──────────────────
+    resolveExitAttempt: async (stay: boolean) => {
+      record(`resolveExitAttempt:${String(stay)}`);
+    },
+    completeExit: async () => {
+      record('completeExit');
+    },
+    openDndSettings: async () => {
+      record('openDndSettings');
+    },
+    onSessionEvent: (cb) => {
+      listeners.add(cb);
+      return () => listeners.delete(cb);
+    },
   };
 
   return {
@@ -169,6 +189,9 @@ export function createFakeGateway(startAtMs = 1_700_000_000_000): FakeGateway {
       clockMs += ms;
     },
     now,
+    emitSessionEvent: (kind) => {
+      for (const cb of [...listeners]) cb({ kind });
+    },
   };
 }
 

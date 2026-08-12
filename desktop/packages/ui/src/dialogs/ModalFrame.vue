@@ -14,14 +14,29 @@ import { onMounted, onUnmounted, ref } from 'vue';
  * stacking context to escape, and staying in the tree keeps the component's own
  * events observable to a document-level listener without a portal in between.
  */
-const props = defineProps<{
-  kicker: string;
-  title: string;
-  /** Optional line under the title, in faint ink. */
-  hint?: string;
-  /** Escape closes by default; set false where dismissal must be deliberate. */
-  dismissible?: boolean;
-}>();
+/**
+ * `withDefaults` is LOAD-BEARING, not tidiness.
+ *
+ * Vue casts an ABSENT Boolean prop to `false`, never `undefined`. Without an
+ * explicit default, `dismissible` was therefore always `false` when omitted,
+ * `props.dismissible !== false` was permanently false, and **Escape dismissed
+ * nothing** — for every dialog that relied on this frame rather than handling
+ * the key itself. That shipped in P31C and went unnoticed because the one
+ * dialog with an Escape test (the survey) brings its own handler and passes
+ * `:dismissible="false"` explicitly. Found while wiring the exit prompt, whose
+ * Escape must keep the session.
+ */
+const props = withDefaults(
+  defineProps<{
+    kicker: string;
+    title: string;
+    /** Optional line under the title, in faint ink. */
+    hint?: string;
+    /** Escape closes by default; set false where dismissal must be deliberate. */
+    dismissible?: boolean;
+  }>(),
+  { hint: undefined, dismissible: true },
+);
 
 const emit = defineEmits<{ dismiss: [] }>();
 
@@ -60,6 +75,21 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+/*
+ * THE LAYERING CONTRACT: shell 0 · session overlay 100 · dialogs 200.
+ *
+ * A modal is topmost by definition — it is the thing the user must answer.
+ * At z-index 50 this sat BELOW FocusBar's session overlay (100), so the exit
+ * prompt, the only dialog ever raised while a session is live, rendered
+ * completely invisible: present in the DOM, queryable by every test, and
+ * painted underneath. Closing the window would have looked like the app
+ * hanging.
+ *
+ * No DOM assertion can see that. It was caught by the smoke's pixel check
+ * reading an undimmed 243 where the scrim should have washed the ground to
+ * ~154 — the second real defect that check has found, and the reason it
+ * exists.
+ */
 .scrim {
   position: fixed;
   inset: 0;
@@ -67,7 +97,7 @@ onUnmounted(() => {
   align-items: center;
   justify-content: center;
   background: color-mix(in srgb, var(--na-ink) 42%, transparent);
-  z-index: 50;
+  z-index: 200;
 }
 
 .panel {

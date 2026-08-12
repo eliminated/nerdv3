@@ -16,6 +16,7 @@ interface RawInterruption {
   kind: string;
   occurred_at: number;
   duration_s: number | null;
+  blocked: number;
 }
 
 interface RawHistory {
@@ -189,7 +190,7 @@ export class SqliteSessionRepository implements SessionRepository {
     // newId() is UUIDv7, which is lexicographically time-ordered.
     const rows = this.db
       .prepare(
-        `SELECT kind, occurred_at, duration_s
+        `SELECT kind, occurred_at, duration_s, blocked
            FROM interruptions
           WHERE session_id = ? AND deleted_at IS NULL
           ORDER BY occurred_at ASC, id ASC`,
@@ -201,6 +202,9 @@ export class SqliteSessionRepository implements SessionRepository {
         kind: r.kind,
         occurredAt: fromEpochSeconds(r.occurred_at),
         durationS: r.duration_s,
+        // INTEGER 0/1 in SQLite; a boolean at the port, so no caller has to
+        // remember which side of the boundary it is on.
+        blocked: r.blocked === 1,
       })),
       focusRating: survey?.focus_rating ?? null,
       comprehensionRating: survey?.comprehension_rating ?? null,

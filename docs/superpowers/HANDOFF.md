@@ -1,6 +1,123 @@
 # Session Handoff — NerdyApp Companion (build iteration **V3** — desktop stack changed 2026-07-27)
 
-> ## ⏩ LATEST (2026-08-09, "P31D — the schema-drift guard and the crash harness" session) — READ THIS FIRST
+> ## ⏩ LATEST (2026-08-11, "Phase 3 — R1 spike, P32 design/plan, P32A COMPLETE" session) — READ THIS FIRST
+>
+> **State:** on **`feat/p32a-focused-shell`**, clean, pushed. Last commit **`e6e3ade`**.
+> **[PR #18](https://github.com/eliminated/nerdv3/pull/18) is OPEN, CI green on both jobs**,
+> awaiting Isaac's squash-merge (merging is permission-blocked for the agent).
+> **363 tests (59 app + 200 core + 104 ui).** All eight gates green: `test`, `typecheck`, `lint`,
+> `verify:sqlite`, `verify:builds`, **both smokes at 27 checks**, and `verify:crash`.
+>
+> ### ⚠️ AVOID naming the classifier's trigger domains in prose — reword, don't restate
+>
+> Isaac asked that future work not use the flagged domain words (a safety classifier fired
+> repeatedly on this slice's vocabulary and cost a session's momentum; it never blocked a tool
+> call). The FEATURE vocabulary — focused mode, exit prompt, restriction, escape log — is
+> unavoidable and fine. Keep commit and doc prose matter-of-fact.
+>
+> ### Phases done this session, all merged to `main`
+>
+> - **R1 spike (PR #15):** programmatic Do-Not-Disturb on Windows 11 is **not available** —
+>   `FocusSessionManager` is partner-gated AND the documented reads are blind to a manual toggle.
+>   The masterplan fallback "detect state and warn" is therefore cut too. Surviving scope:
+>   suppress the app's own notifications + a hard-coded `ms-settings:quiethours` deep link + honest
+>   copy. Full evidence: `specs/2026-08-11-phase3-r1-focus-assist-spike.md`.
+> - **P32 design (PR #16)** and **P32A plan (PR #17):** the focused shell, in two slices plus a
+>   gated third. Decisions E1 (ship without `idle_timeout`; fix `N` from real data) and E2 (prompts
+>   show ELAPSED time, no `planned_duration_s` column) are settled in the spec.
+>
+> ### ⚠️ THE REVIEW FOUND A SAFETY-RULE VIOLATION — read this before touching exit friction
+>
+> The adversarial review (51 agents, four lenses, two independent skeptics per finding; **19 of 23
+> findings survived refutation**) found that **friction had become a LOCK** — a
+> focus-enforcement §2.3 violation, reproduced in real Electron 43.2.0.
+>
+> `onCloseRequested` blocked EVERY close while a focused session was live but rang the doorbell
+> only on the **first**, and the only thing that could clear that flag was an answer from a living
+> renderer. After a renderer crash, five closes left a blank, fullscreen, always-on-top,
+> sleep-blocking window that refused X, Alt+F4 and Quit **forever** — `send` into a dead
+> webContents is a silent no-op. Task Manager was the only way out, and the session then returned
+> as `crashed`, which is unratable, so the user lost the survey for real study time too.
+>
+> **The plan specified the one-shot flag** (`plans/2026-08-11-p32a-focused-shell.md:172`), and the
+> test asserting "rings once" was pinning the defect. Every defect in the plan, again.
+>
+> Three invariants now hold it open, and **none may be removed casually**: the doorbell rings on
+> EVERY intercepted close (the renderer's flag is idempotent) · a close is never blocked when the
+> renderer cannot answer · `render-process-gone`/`unresponsive` release both the prompt and the
+> window restrictions. Five ExitController mutations prove each one.
+>
+> **Ten more findings fixed**, each mutation-tested: prompts bound to their session (the row could
+> land on whatever was live at answer time) · stale prompts cleared when the session ends by any
+> route (answering one wrote NO row) · approval recorded BEFORE the log write (a full disk must
+> not trap the user — fail-open, not inverted) · **`pushSessionEvent` now asserts the closed
+> vocabulary** (it accepted any string, which is exactly the accident `rules.ts` predicts of
+> P32B's window watcher: an application name crossing into renderer memory) · **`blocked` given a
+> reader** (selected, projected, rendered "stayed"/"left", asserted in the smoke — inverting it
+> used to leave everything green).
+>
+> ### ⚠️ THREE DEFECTS WERE IN THE TESTS AND TOOLING, not the feature
+>
+> 1. **The exit prompt was INVISIBLE.** `FocusBar` is z-index 100; dialogs were 50, so the only
+>    dialog ever raised during a session painted underneath — present in the DOM, queryable by
+>    every assertion. Caught by the smoke's pixel check reading an undimmed 243. **Layering is now
+>    explicit and documented in both files: shell 0 · session overlay 100 · dialogs 200.**
+> 2. **Escape had NEVER dismissed any dialog** relying on `ModalFrame` — Vue casts an absent
+>    Boolean prop to `false`, so `dismissible !== false` was permanently false. Shipped in P31C;
+>    hidden because the one dialog with an Escape test brings its own handler.
+> 3. **The smoke was FALSELY GREEN.** Closing the window as its last check quit the app before the
+>    verdict printed, so it exited 0 with no result line at all. It now exits deliberately, and
+>    the final click is fire-and-forget because destroying a window mid-`executeJavaScript` never
+>    settles — which hung a run silently until a timeout killed it.
+>
+> **Twelve mutations run in total** across the controller, the prompt, the frame and the smoke —
+> every one seen red, every one restored.
+>
+> ### P32A — ALL 7 TASKS DONE (PR #18)
+>
+> 1. **DONE `ab24d58`** — `FocusedModeController`: the pure window-state machine, one in-memory
+>    boolean, released by construction on process death. Import guard keeps it stateless.
+> 2. **DONE `32962d6`** — wired at the IPC boundary (`afterSessionMutation` reconciles after every
+>    session mutation settles; `SessionController` untouched). **Exit criterion 4 is now automated
+>    on `verify:crash`**: arm proves the window IS restricted before the kill, verify proves the
+>    relaunch is NOT. `powerSaveBlocker` for display-awake. Probed red.
+> 3. **DONE `afcceef`** — the one push event (decision C1's door), a doorbell whose sender builds
+>    `{ kind }` itself and cannot over-share; `EVENTS` pinned beside `CHANNELS` three ways.
+> 4. **DONE `e2ebc73`** — exit friction, main side: allowlist **14 → 17**
+>    (`completeExit`, `openDndSettings`, `resolveExitAttempt`), surface-test-first. The pure
+>    `ExitController` (9 tests): the pending gate means a spurious resolve writes nothing (a
+>    compromised renderer cannot fabricate escape-log rows), and both outcomes log the right
+>    `blocked`. The DND URI is hard-coded main-side. Probed red.
+> 5. **DONE `4dc6556`** — the renderer side: the shell subscribes to the doorbell, the prompt
+>    raises, Keep studying is the one-interaction answer, and the leave path is
+>    resolve → end → survey → **only then** close (asserted as call ORDER, not presence).
+> 6. **DONE `b6deed5`** — the honest settings link; `exampleHeldBack` and both panels that
+>    rendered it are DELETED, not restamped: they promised a notification count R1 proved
+>    impossible, and a stamp says "planned" where the truth is "unavailable".
+> 7. **DONE `6babe52` + `e6e3ade`** — the smoke drives exit friction through a real `close` event
+>    (27 checks), and the review's findings are applied.
+>
+> ### ▶ DO THIS NEXT
+>
+> 1. **Isaac: squash-merge [PR #18](https://github.com/eliminated/nerdv3/pull/18)** (CI green) and
+>    delete the branch.
+> 2. **P32B — the escape log**, on `feat/p32b-escape-log` off `main`. Spec §3: `app_switch`
+>    written on RETURN, one row per completed switch-away (mirroring the pause law; none while
+>    paused, none for plain sessions) · `device_locked` via `powerMonitor` · **push-driven
+>    freshness**, which is C1's promise cashed a second time — the doorbell invalidates the
+>    renderer's read state, tested by counting gateway reads exactly as the invalidation map is.
+>    Two things P32A leaves ready for it: `pushSessionEvent` now refuses any kind outside the
+>    closed vocabulary (the window watcher is the caller `rules.ts` warns about), and
+>    `InterruptionEntry.blocked` has a reader so the log's fields cannot go unchecked again.
+> 3. **P32C — `idle_timeout`**, still gated on decision **E1**: `N` is chosen from the real escape
+>    data P32A/B produce, alongside D2. Not scheduled until that data exists.
+>
+> **The plan carries the real code for every step:** `plans/2026-08-11-p32a-focused-shell.md`.
+> **Correct the plan's task 4 if it is reused:** its one-shot doorbell flag is the Critical above.
+> Execution: hybrid. The fail-open review has now paid for itself the way every dedicated review
+> in this project has — nine slices, nine real defects.
+> ---
+> ## ⏪ PREVIOUS (2026-08-09, "P31D — the schema-drift guard and the crash harness" session)
 >
 > **State:** on **`feat/p31d-crash-recovery-harness`**, clean, pushed.
 > **[PR #12](https://github.com/eliminated/nerdv3/pull/12) is OPEN**, **CI green on both jobs**,

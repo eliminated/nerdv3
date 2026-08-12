@@ -6,7 +6,9 @@ import {
   type SurveyFields,
 } from '@nerdyapp/core';
 
-import { channelName, type Channel, type IpcResult } from '../shared/ipc.js';
+import { assertKind } from '@nerdyapp/core/rules';
+
+import { channelName, eventName, type Channel, type IpcResult } from '../shared/ipc.js';
 import type { SessionController } from './session-controller.js';
 
 /**
@@ -26,6 +28,26 @@ export interface IpcRegistrar {
    * the channel refuses.
    */
   backup: (() => Promise<string | null>) | null;
+  /**
+   * Called after every session MUTATION settles — success and failure alike,
+   * because reconciliation reads the truth either way (P32A task 2). This is
+   * how the focused window-state machine observes the controller without the
+   * controller knowing: declarative sync at the boundary, no ordering to get
+   * wrong.
+   */
+  afterSessionMutation?: () => void;
+  /**
+   * The exit-friction flow (P32A task 4). Injected because it owns the window
+   * and the escape log; null in contexts with no window to close (the surface
+   * test). The handlers below only forward — every precondition (the pending
+   * gate, the approval gate) lives in the ExitController, in main, where the
+   * renderer cannot reach around it.
+   */
+  exit: {
+    resolveExitAttempt: (stay: boolean) => Promise<void>;
+    completeExit: () => void;
+    openDndSettings: () => void;
+  } | null;
 }
 
 /**
@@ -101,6 +123,34 @@ function asSurveyFields(value: unknown): SurveyFields {
   };
 }
 
+/**
+ * The one way anything reaches the renderer unasked.
+ *
+ * Takes a bare `kind` and constructs the payload itself — there is no object
+ * parameter, so a caller cannot smuggle a second field through however good
+ * its reason sounds.
+ *
+ * AND THE KIND IS VALIDATED, not merely typed. `rules.ts` names the exact
+ * accident this prevents: "the realistic accident is not malice, it is Phase
+ * 3's window watcher writing `kind: app_switch_${slug(appName)}`". P32B's
+ * watcher is the next caller of this function. Without the check, an
+ * application name — a document title, a message thread — would cross into
+ * renderer memory, which is the one place the privacy line spends effort
+ * keeping identity out of. The write path has always asserted this; until now
+ * the push path did not, so the comment in `shared/ipc.ts` promising "nothing
+ * here can carry anything but one bare token" was not true of the code.
+ *
+ * It throws rather than dropping: a caller passing an unknown kind has a bug,
+ * and a silently swallowed doorbell is how a window becomes unclosable.
+ */
+export function pushSessionEvent(
+  wc: { send: (channel: string, payload: unknown) => void },
+  kind: string,
+): void {
+  assertKind(kind);
+  wc.send(eventName('sessionEvent'), { kind });
+}
+
 export function registerIpc(reg: IpcRegistrar): void {
   const { repositories: repos, controller } = reg;
 
@@ -140,7 +190,33 @@ export function registerIpc(reg: IpcRegistrar): void {
     // end normally, and refuses a second row for the same session — both are
     // the data layer's job, inside a transaction, not the dialog's.
     saveSurvey: (draft) => repos.surveys.save(asSurveyFields(draft)),
+
+    // ── Exit friction (P32A). Forwarders only: the gates live in main. ──────
+    // `=== true` for the same reason as listSubjects: anything else the
+    // renderer sends means "leave", the destructive-shaped answer, so the
+    // coercion must not be able to manufacture a refusal.
+    resolveExitAttempt: async (stay) => reg.exit?.resolveExitAttempt(stay === true),
+    completeExit: () => Promise.resolve(reg.exit?.completeExit()),
+    // The URI lives in main, hard-coded. A channel that forwarded a
+    // renderer-supplied URL into shell.openExternal would be the P31B
+    // navigation exploit with an extra step.
+    openDndSettings: () => Promise.resolve(reg.exit?.openDndSettings()),
   };
+
+  // The three mutations that can change what session is live. `Channel`-typed,
+  // so renaming a channel breaks this list at compile time instead of silently
+  // un-wiring the window.
+  const sessionMutations: readonly Channel[] = ['startSession', 'togglePause', 'endSession'];
+  for (const channel of sessionMutations) {
+    const inner = handlers[channel];
+    handlers[channel] = async (...args: unknown[]) => {
+      try {
+        return await inner(...args);
+      } finally {
+        reg.afterSessionMutation?.();
+      }
+    };
+  }
 
   // Driven off `handlers`, NOT off CHANNELS.
   //

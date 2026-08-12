@@ -7,7 +7,6 @@ import { useStore } from '../data/store.js';
 import { dateLine } from '../data/format.js';
 import {
   exampleBadges,
-  exampleHeldBack,
   exampleStatStrip,
   exampleTodayRest,
   exampleUpNext,
@@ -19,8 +18,11 @@ import MockStamp from '../shell/MockStamp.vue';
  * Today, ported from app-flutter/lib/features/today/presentation/today_view.dart.
  *
  * Real: the date line and the START A SESSION card. Stamped: the stat strip
- * (phases 4–5), UP NEXT and the rest-of-today list (schedule), the
- * XP/level/badges panel (gamification), and HELD BACK WHILE YOU FOCUS (phase 3).
+ * (phases 4–5), UP NEXT and the rest-of-today list (schedule), and the
+ * XP/level/badges panel (gamification).
+ *
+ * The held-back panel that used to sit beside them is GONE, not restamped —
+ * see the note where it stood.
  */
 
 const store = useStore();
@@ -146,13 +148,13 @@ const today = dateLine(new Date()).toUpperCase();
           </div>
         </MockStamp>
 
-        <MockStamp label="planned · phase 3">
-          <p class="na-kicker card-kicker">HELD BACK WHILE YOU FOCUS</p>
-          <div v-for="h in exampleHeldBack" :key="h.kind" class="held-row">
-            <span class="held-kind">{{ h.kind }}</span>
-            <span class="held-count">{{ h.count }} held</span>
-          </div>
-        </MockStamp>
+        <!--
+          The HELD BACK WHILE YOU FOCUS panel was removed in P32A. It promised
+          a count of notifications the app had suppressed; R1 proved Windows
+          grants no way to suppress another app's notifications, nor to read
+          the Do-Not-Disturb state. A stamp would not have made it honest —
+          the capability is not "planned", it is unavailable.
+        -->
       </div>
     </div>
   </section>
@@ -379,21 +381,4 @@ const today = dateLine(new Date()).toUpperCase();
   color: var(--na-faint);
 }
 
-.held-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  border-top: 1px solid var(--na-rule);
-  padding: 7px 0;
-}
-
-.held-kind {
-  flex: 1;
-  font-size: 12.5px;
-}
-
-.held-count {
-  font-size: 11px;
-  color: var(--na-faint-soft);
-}
 </style>

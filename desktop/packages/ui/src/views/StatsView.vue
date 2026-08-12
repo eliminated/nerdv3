@@ -160,7 +160,18 @@ const CHART_MAX_HOURS = 6;
             <p v-if="detailEvents.length === 0" class="muted">None logged.</p>
             <div v-for="(i, idx) in detailEvents" :key="idx" class="int-row">
               <span class="na-marker int-mark" />
-              <span class="int-label">{{ interruptionLabel(i.kind) }}</span>
+              <!--
+                `blocked` is rendered, not merely stored. data-model.md calls
+                it the field by which focus modes get evaluated, and until
+                P32A nothing read it — so hard-coding or inverting it left the
+                whole suite green. A value with no reader cannot be checked.
+              -->
+              <span class="int-label">
+                {{ interruptionLabel(i.kind) }}
+                <span v-if="i.kind === 'exit_attempt'" class="int-outcome">
+                  {{ i.blocked ? '· stayed' : '· left' }}
+                </span>
+              </span>
               <span class="int-when">
                 {{ i.durationS === null ? hhmm(i.occurredAt) : `${i.durationS}s` }}
               </span>
@@ -390,6 +401,10 @@ const CHART_MAX_HOURS = 6;
 .int-label {
   flex: 1;
   font-size: 12.5px;
+}
+
+.int-outcome {
+  color: var(--na-faint);
 }
 
 .int-when {

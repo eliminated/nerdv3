@@ -1,9 +1,11 @@
 import { join } from 'node:path';
 
 import { SchemaDriftError, type Repositories } from '@nerdyapp/core';
-import { app, BrowserWindow, dialog, ipcMain } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, powerSaveBlocker, shell } from 'electron';
 
-import { registerIpc } from './ipc.js';
+import { ExitController } from './exit-friction.js';
+import { FocusedModeController } from './focused-mode.js';
+import { pushSessionEvent, registerIpc } from './ipc.js';
 import { SessionController } from './session-controller.js';
 
 /**
@@ -168,6 +170,37 @@ function hardenNavigation(): void {
  * list, and so does the real crash-recovery kill test — no scripted flow
  * substitutes for pulling the power on a running process.
  */
+/**
+ * The red channel of one composited pixel — the project's only way to assert
+ * something the DOM cannot see.
+ *
+ * WAITS FOR A REAL PAINT FIRST. `capturePage` returns the last COMPOSITED
+ * frame, and a dialog is in the DOM before it is on the screen: the first
+ * version of the scrim check read 154 on one run and 243 on the next, at the
+ * same coordinate, on the same build. A flaky visual assertion is worse than
+ * none — it teaches everyone to re-run until green.
+ *
+ * Two animation frames (the first fires before the new frame is composited)
+ * plus a settle. Deliberately NOT a retry loop that stops when the pixel looks
+ * right, which would be unfailable by construction.
+ */
+async function sampleRed(
+  win: BrowserWindow,
+  js: (expr: string) => Promise<unknown>,
+  x: number,
+  y: number,
+): Promise<number> {
+  await js(`new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))`);
+  await new Promise((r) => setTimeout(r, 400));
+  const shot = await win.webContents.capturePage();
+  const { width } = shot.getSize();
+  // `toBitmap`, not `getBitmap`: the latter hands back a view onto memory the
+  // compositor may reuse, and is typed `void` in these Electron typings.
+  const bitmap = shot.toBitmap();
+  // Electron's bitmap is BGRA.
+  return bitmap[(y * width + x) * 4 + 2] ?? 255;
+}
+
 async function runSmokeFlow(win: BrowserWindow): Promise<boolean> {
   const failures: string[] = [];
 
@@ -201,6 +234,30 @@ async function runSmokeFlow(win: BrowserWindow): Promise<boolean> {
         `document.querySelector('[data-testid="${testId}"]') !== null`,
       )) as boolean;
       if (present) return true;
+      if (Date.now() > deadline) return false;
+      await wait(100);
+    }
+  };
+  /**
+   * Dispatches a click WITHOUT awaiting the renderer's answer.
+   *
+   * For the one click that destroys the window: `executeJavaScript` on a
+   * webContents that is torn down mid-call never settles, so awaiting it hangs
+   * the smoke forever — which it did, silently, until the run was killed by a
+   * timeout. A hang is the worst failure shape a check can have, because it
+   * looks like work.
+   */
+  const clickNoWait = (testId: string): void => {
+    void win.webContents
+      .executeJavaScript(`document.querySelector('[data-testid="${testId}"]').click()`)
+      .catch(() => undefined);
+  };
+
+  /** Polls a native predicate to settle — for window flags, which change async. */
+  const until = async (pred: () => boolean, timeoutMs = 4000): Promise<boolean> => {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      if (pred()) return true;
       if (Date.now() > deadline) return false;
       await wait(100);
     }
@@ -253,6 +310,20 @@ async function runSmokeFlow(win: BrowserWindow): Promise<boolean> {
   await waitFor('focus-timer');
   check('a session starts', (await text()).includes('00:00:0'), await text());
 
+  // P32A: choosing Focus is now a window-state change, not a label. Asserted
+  // against the WINDOW, not the DOM — the artefact, not the source.
+  //
+  // Polled, not point-sampled: `setFullScreen` is ASYNC on Windows (the
+  // 'enter-full-screen' event fires a frame or two later, and always-on-top
+  // reads false during the transition). The window flags are the truth, so we
+  // wait for them to settle rather than assert on a frame mid-transition.
+  const restricted = await until(() => win.isFullScreen() && win.isAlwaysOnTop());
+  check(
+    'the focused window is fullscreen and topmost',
+    restricted,
+    `fullscreen=${String(win.isFullScreen())} topmost=${String(win.isAlwaysOnTop())}`,
+  );
+
   const elapsedNow = async (): Promise<string> =>
     ((await js('document.querySelector(\'[data-testid="focus-timer"]\').innerText')) ?? '') as string;
 
@@ -282,6 +353,40 @@ async function runSmokeFlow(win: BrowserWindow): Promise<boolean> {
   )) ?? '') as string;
   check('the distraction count reads ×1', countText.includes('×1'), countText);
 
+  /*
+   * 6b. EXIT FRICTION. Ask the OS to close the window mid-session.
+   *
+   * This is the one check that exercises the whole loop through a real
+   * `close` event: interception in main, the doorbell, the renderer's prompt,
+   * the answer coming back, and the row landing in the log.
+   */
+  win.close();
+  const promptUp = await waitFor('exit-prompt');
+  check('closing during a focused session is intercepted, not obeyed', promptUp, String(promptUp));
+  check('the window is still open', !win.isDestroyed(), String(win.isDestroyed()));
+
+  /*
+   * And the prompt is VISIBLE OVER the fullscreen topmost window (spec risk 1).
+   * DOM cannot see stacking: a dialog painted beneath a topmost window is
+   * present, queryable, and invisible — the app would simply look hung. The
+   * scrim dims the ground to ~154, so a light pixel here means nothing is
+   * covering the window.
+   */
+  const promptRed = await sampleRed(win, js, 40, 300);
+  check(
+    'the exit prompt is actually visible over the focused window',
+    promptRed < 200,
+    `pixel(40,300) red=${String(promptRed)} (an undimmed 243 means the dialog is not on top)`,
+  );
+
+  // Keep studying: the session survives, and the refusal is logged.
+  await click('exit-stay');
+  check(
+    'the session survives a refused exit',
+    (await js('document.querySelector(\'[data-testid="focus-timer"]\') !== null')) as boolean,
+    await text(),
+  );
+
   // 7. End. The survey opens on the End click itself, and is answered in two
   // interactions — the same budget the component tests count mechanically.
   await click('end');
@@ -304,36 +409,12 @@ async function runSmokeFlow(win: BrowserWindow): Promise<boolean> {
    * reported "the background isn't dimmed" turned out to be a misreading of a
    * screenshot, and nothing in the suite could settle it either way.
    */
-  {
-    /*
-     * WAIT FOR A REAL PAINT FIRST. `capturePage` returns the last COMPOSITED
-     * frame, and the dialog is in the DOM before it is on the screen — the
-     * first version of this check read 154 one run and 243 the next, at the
-     * same coordinate, on the same build. A flaky visual assertion is worse
-     * than none: it teaches everyone to re-run until green.
-     *
-     * Two animation frames, because the first fires before the new frame is
-     * composited, plus a settle. Deliberately NOT a retry loop that stops when
-     * the pixel looks right — that would be unfailable by construction.
-     */
-    await js(
-      `new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))`,
-    );
-    await wait(400);
-    const shot = await win.webContents.capturePage();
-    const { width } = shot.getSize();
-    // `toBitmap`, not `getBitmap`: the latter hands back a view onto memory the
-    // compositor may reuse, and is typed `void` in these Electron typings.
-    const bitmap = shot.toBitmap();
-    const i = (300 * width + 40) * 4;
-    // Electron's bitmap is BGRA.
-    const red = bitmap[i + 2] ?? 255;
-    check(
-      'the modal scrim actually dims the window',
-      red < 200,
-      `pixel(40,300) red=${String(red)} (undimmed ground is 243, a 42% wash is ~154)`,
-    );
-  }
+  check(
+    'the modal scrim actually dims the window',
+    (await sampleRed(win, js, 40, 300)) < 200,
+    `pixel(40,300) red=${String(await sampleRed(win, js, 40, 300))} ` +
+      `(undimmed ground is 243, a 42% wash is ~154)`,
+  );
   await click('focus-4');
   await click('survey-save');
 
@@ -345,6 +426,14 @@ async function runSmokeFlow(win: BrowserWindow): Promise<boolean> {
     'no timer is on screen afterwards',
     (await js('document.querySelector(\'[data-testid="focus-timer"]\') === null')) as boolean,
     after,
+  );
+  // P32A, exit criterion 4's normal-end half: ending the session must release
+  // every restriction. Fails if the release path is dropped from sync().
+  const released = await until(() => !win.isFullScreen() && !win.isAlwaysOnTop());
+  check(
+    'the restrictions are released after the session ends',
+    released,
+    `fullscreen=${String(win.isFullScreen())} topmost=${String(win.isAlwaysOnTop())}`,
   );
 
   // 8. The inline detail: one Paused and one Distraction, from the real log.
@@ -362,11 +451,25 @@ async function runSmokeFlow(win: BrowserWindow): Promise<boolean> {
   // what proves the write crossed IPC — that the dialog closed proves only that
   // the dialog closed.
   check('the survey rating was persisted', detail.includes('Focus 4/5'), detail);
+  /*
+   * And the refused exit is in the log, read back the same way — WITH ITS
+   * OUTCOME. Asserting only the label would pass identically for a refusal and
+   * a departure: `blocked` was write-only until P32A's review, so hard-coding
+   * or inverting it left every check in the repo green. The log is append-only,
+   * so a wrong value here can never be corrected afterwards.
+   */
+  check('the refused exit was logged', detail.includes('Exit attempt'), detail);
+  check('...and recorded as REFUSED, not as a departure', detail.includes('stayed'), detail);
 
-  // THE SECURITY CHECK. Without a will-navigate handler, one line of injected
-  // script carries the preload bridge to an attacker-controlled origin, where
-  // the meta CSP no longer applies — an independent review demonstrated exactly
-  // that inside this app, reading the whole study history from a remote page.
+  /*
+   * 9. THE SECURITY CHECK, run BEFORE the leave path — which destroys the
+   * window, and a destroyed window cannot be asked where it navigated.
+   *
+   * Without a will-navigate handler, one line of injected script carries the
+   * preload bridge to an attacker-controlled origin, where the meta CSP no
+   * longer applies — an independent review demonstrated exactly that inside
+   * this app, reading the whole study history from a remote page.
+   */
   const before = (await js('location.href')) as string;
   await js(`try { location.href = 'http://127.0.0.1:9/'; } catch (e) {}`);
   await wait(400);
@@ -378,6 +481,42 @@ async function runSmokeFlow(win: BrowserWindow): Promise<boolean> {
 
   console.log('=== RENDERER DOM ===');
   console.log((await text()).trim());
+
+  /*
+   * 10. THE LEAVE PATH, end to end — the branch nothing else executes.
+   *
+   * `exit-leave` appears nowhere else in this package: the flow tests run
+   * against a fake gateway whose `completeExit` is a recorder, so four real
+   * production lines (the IPC forwarder, the preload method, the controller's
+   * approval gate, and `closeWindow`) could each be no-oped with the whole
+   * suite green. This drives them.
+   *
+   * A second focused session, closed for real: prompt → leave → survey → skip
+   * → the window actually closes. `destroy()` is what completeExit calls, so
+   * `isDestroyed()` is the honest observation. It goes LAST because nothing
+   * can run after it.
+   */
+  await click('nav-subjects');
+  await waitFor('start-session');
+  await click('start-session');
+  await waitFor('mode-prompt');
+  await click('mode-focus');
+  await waitFor('focus-timer');
+
+  win.close();
+  const secondPrompt = await waitFor('exit-prompt');
+  check('a second close raises the prompt again', secondPrompt, String(secondPrompt));
+
+  await click('exit-leave');
+  const surveyAfterLeave = await waitFor('survey-dialog');
+  check('leaving still asks for the survey first', surveyAfterLeave, String(surveyAfterLeave));
+  check('the window has NOT closed yet', !win.isDestroyed(), String(win.isDestroyed()));
+
+  // Not awaited: this click ends with the window destroyed (see clickNoWait).
+  clickNoWait('survey-skip');
+  const closed = await until(() => win.isDestroyed(), 8000);
+  check('skipping the survey completes the exit and the window closes', closed, 'still open');
+
   for (const f of failures) console.log(`  ! ${f}`);
   return failures.length === 0;
 }
@@ -452,6 +591,18 @@ async function runCrashArm(win: BrowserWindow): Promise<void> {
   const elapsed = (await js(
     'document.querySelector(\'[data-testid="focus-timer"]\').innerText',
   )) as string;
+  // P32A: the arm session is FOCUSED, so the window must be restricted at the
+  // moment of death — otherwise the verify phase's fail-open assertion would
+  // pass vacuously, proving only that a restriction that never engaged is
+  // still not engaged. The parent script checks this line. Polled, because
+  // setFullScreen settles async on Windows (same reason as the smoke).
+  const armDeadline = Date.now() + 4000;
+  while (!(win.isFullScreen() && win.isAlwaysOnTop()) && Date.now() < armDeadline) {
+    await wait(100);
+  }
+  console.log(
+    `=== CRASH ARM RESTRICTED === ${String(win.isFullScreen() && win.isAlwaysOnTop())}`,
+  );
   // The parent waits for this line and then kills the process. Printed AFTER
   // the last pause has been persisted, so the watermark it will be judged
   // against is already on disk.
@@ -473,6 +624,20 @@ async function runCrashVerify(win: BrowserWindow): Promise<boolean> {
   for (const row of rows) console.log(`  row: ${row.replace(/\s+/g, ' ')}`);
 
   const failures: string[] = [];
+  /*
+   * P32A, exit criterion 4's kill half: the armed session was FOCUSED and died
+   * restricted (the arm phase printed proof). A relaunch must come up with no
+   * restriction standing — recovery closes the session before the window
+   * exists, and restriction state lives in one in-memory boolean, so this can
+   * only fail if someone starts persisting it. Which is exactly what this
+   * assertion is here to catch, forever.
+   */
+  if (win.isFullScreen() || win.isAlwaysOnTop()) {
+    failures.push(
+      `fail-open violated: the relaunched window is restricted ` +
+        `(fullscreen=${String(win.isFullScreen())} topmost=${String(win.isAlwaysOnTop())})`,
+    );
+  }
   if (rows.length !== 1) failures.push(`expected exactly one session, saw ${String(rows.length)}`);
   const row = rows[0] ?? '';
   // The label is the whole point: without it a lower-bound duration is
@@ -573,6 +738,14 @@ export function start(bindings: AppBindings): void {
       opened.close();
     });
 
+    const controller = new SessionController(opened.repositories);
+    // Late-bound in holders: the window does not exist yet when the handlers
+    // are registered, but the closures must already close over wherever the
+    // controllers will live. Until the window is built, both are no-ops
+    // against nothing — and no session can exist before the window either.
+    const focused: { mode?: FocusedModeController } = {};
+    const exiting: { ctrl?: ExitController } = {};
+
     // Registered BEFORE the window exists, so the renderer cannot invoke a
     // channel that has no handler yet.
     registerIpc({
@@ -580,7 +753,14 @@ export function start(bindings: AppBindings): void {
         ipcMain.handle(channel, (_event, ...args: unknown[]) => handler(...args));
       },
       repositories: opened.repositories,
-      controller: new SessionController(opened.repositories),
+      controller,
+      afterSessionMutation: () => focused.mode?.sync(controller.snapshot()),
+      exit: {
+        resolveExitAttempt: async (stay) => exiting.ctrl?.resolveExitAttempt(stay),
+        completeExit: () => exiting.ctrl?.completeExit(),
+        // Hard-coded, verified on this build in the R1 spike. Not a parameter.
+        openDndSettings: () => void shell.openExternal('ms-settings:quiethours'),
+      },
       backup:
         opened.backupTo === undefined
           ? null
@@ -600,6 +780,89 @@ export function start(bindings: AppBindings): void {
     });
 
     const win = createWindow(bindings);
+
+    /*
+     * The real FocusWindow. Every callback guards on isDestroyed(): dispose
+     * runs at will-quit, when the window may already be gone, and releasing a
+     * restriction must never be the thing that crashes the shutdown.
+     *
+     * The sleep-block id is bookkept here so unblockSleep is safe to call when
+     * nothing was started — powerSaveBlocker.stop on a stale id is the crash
+     * the double-release test in focused-mode.test.ts exists to prevent.
+     */
+    let sleepBlockId: number | null = null;
+    focused.mode = new FocusedModeController({
+      setFullScreen: (on) => {
+        if (!win.isDestroyed()) win.setFullScreen(on);
+      },
+      setAlwaysOnTop: (on) => {
+        if (!win.isDestroyed()) win.setAlwaysOnTop(on);
+      },
+      blockSleep: () => {
+        if (sleepBlockId === null) sleepBlockId = powerSaveBlocker.start('prevent-display-sleep');
+      },
+      unblockSleep: () => {
+        if (sleepBlockId !== null) {
+          powerSaveBlocker.stop(sleepBlockId);
+          sleepBlockId = null;
+        }
+      },
+    });
+    app.on('will-quit', () => {
+      focused.mode?.dispose();
+    });
+
+    /*
+     * Exit friction (P32A task 4). The gates live in the ExitController; this
+     * is only the plumbing: the OS close event asks it, the doorbell rings the
+     * renderer, and `closeWindow` uses destroy() rather than close() — close()
+     * would re-enter this very handler, and although the controller would let
+     * the second pass through, destroy() states the intent: the decision was
+     * already made, there is nothing left to intercept.
+     */
+    exiting.ctrl = new ExitController({
+      snapshot: () => controller.snapshot(),
+      logExitAttempt: (a) =>
+        opened.repositories.interruptions.logSessionEvent({
+          sessionId: a.sessionId,
+          kind: 'exit_attempt',
+          occurredAt: a.occurredAt,
+          blocked: a.blocked,
+        }),
+      push: () => pushSessionEvent(win.webContents, 'exit_attempt'),
+      // A dead or hung renderer cannot answer a prompt, so a close must not be
+      // blocked on one. `send` into a crashed webContents is a SILENT no-op —
+      // the doorbell would ring into nothing and the window would never close.
+      rendererAlive: () => !win.isDestroyed() && !win.webContents.isCrashed(),
+      closeWindow: () => {
+        if (!win.isDestroyed()) win.destroy();
+      },
+      now: () => new Date(),
+    });
+    win.on('close', (e) => {
+      if (exiting.ctrl?.onCloseRequested() === true) e.preventDefault();
+    });
+
+    /*
+     * FAIL OPEN WHEN THE RENDERER DIES (focus-enforcement §2.3).
+     *
+     * Without this the window keeps whatever the session imposed — fullscreen,
+     * always-on-top, display awake — around a blank page nobody can answer,
+     * and the close handler keeps refusing. Releasing the restriction and the
+     * pending prompt turns an unrecoverable trap into an ordinary broken
+     * window the user can simply close.
+     */
+    const releaseForDeadRenderer = (why: string): void => {
+      console.error(`[nerdyapp] releasing focus restrictions: ${why}`);
+      exiting.ctrl?.releaseForDeadRenderer();
+      focused.mode?.sync(null);
+    };
+    win.webContents.on('render-process-gone', (_e, details) => {
+      releaseForDeadRenderer(`renderer gone (${details.reason})`);
+    });
+    win.on('unresponsive', () => {
+      releaseForDeadRenderer('renderer unresponsive');
+    });
 
     if (isSmoke) {
       // Surface everything that can silently swallow a renderer: a thrown
@@ -656,6 +919,15 @@ export function start(bindings: AppBindings): void {
   });
 
   app.on('window-all-closed', () => {
+    /*
+     * The smoke closes the window ON PURPOSE, as its last check — and it still
+     * has a verdict to print and an exit code to choose. Quitting here took
+     * the process down mid-flow, so the run ended 0 with neither the final
+     * PASS line nor `=== SMOKE PASS ===` ever printed: a false green that
+     * would have reported success however the leave path failed. The smoke
+     * exits deliberately, via `app.exit`, or not at all.
+     */
+    if (isSmoke) return;
     if (process.platform !== 'darwin') app.quit();
   });
 }
