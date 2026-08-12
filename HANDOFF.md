@@ -13,9 +13,8 @@ afterwards, and the app keeps an honest record of how focused you actually were.
 rebuilt in **Electron + Vue 3 + TypeScript** (build iteration **V3**); Phases 0–2 are re-implemented,
 merged, and **verified against the real product**. Phase 3 ("Focused mode") is underway: **P32A is
 merged**, and **P32B (the escape log) is complete on
-[PR #19](https://github.com/eliminated/nerdv3/pull/19), unmerged**. **Your first move: close any
-fullscreen application, re-run the three window-dependent gates, then get PR #19 merged.** See the
-warning below — three gates are blocked by the desktop, not by the code.
+[PR #19](https://github.com/eliminated/nerdv3/pull/19), all eight gates green, unmerged**.
+**Your first move: get PR #19 merged, then P32C is still gated on decision E1.**
 
 ## Grand master plan / vision
 
@@ -53,16 +52,17 @@ The app genuinely runs and does all of this, verified in the built product:
   application — plus `device_locked` for the lock/unlock pair. Coming back raises a
   one-interaction prompt, and main's writes refresh the renderer through the existing doorbell.
 
-**400 tests** (82 app + 200 core + 122 ui). Smoke is **32 checks**.
+**400 tests** (82 app + 200 core + 122 ui). Smoke is **32 checks**. Eight verification gates, all
+green.
 
-> ### ⚠️ Three gates currently fail for an environmental reason
+> ### ⚠️ Environment precondition for the three window-dependent gates
 >
-> `smoke`, `smoke:test` and `verify:crash` each fail on **one** assertion —
-> `fullscreen=true topmost=false`. **Windows refuses always-on-top to other windows while an
-> exclusive-fullscreen application holds the foreground**, and a fullscreen game was running.
-> Verified not to be P32B's doing by stashing the whole slice and reproducing it on unmodified
-> `main`; all three passed earlier in the same session. **Close any fullscreen app and re-run.**
-> The other five gates are green.
+> `smoke`, `smoke:test` and `verify:crash` assert `isAlwaysOnTop()`. **Windows refuses
+> always-on-top to other windows while an exclusive-fullscreen application holds the foreground**,
+> so all three fail on that single check — and only that check — while a fullscreen game is
+> running. This cost real time in the P32B session before it was diagnosed: it was reproduced on
+> unmodified `main`, so it is not a code regression. **Close fullscreen apps before running them.**
+> Confirmed both ways — failing with the game up, passing with it closed.
 
 ## Previously completed (earlier sessions)
 
@@ -79,14 +79,11 @@ The app genuinely runs and does all of this, verified in the built product:
 
 ## Immediate next steps — start here
 
-1. **Close any fullscreen application, then re-run the three window-dependent gates** from
-   `desktop/packages/app`: `npm run smoke`, `npm run smoke:test`, `npm run verify:crash`. If the
-   always-on-top assertion still fails with nothing fullscreen, that *is* a real regression in
-   P32A's window state machine and should be chased. Otherwise it was the desktop.
-2. **Get [PR #19](https://github.com/eliminated/nerdv3/pull/19) merged**, then
-   `git checkout main && git pull` and delete `feat/p32b-escape-log`. Merging is usually
-   permission-blocked for the agent — ask Isaac rather than working around it.
-3. **Two things owed at the keyboard**, neither provable headlessly: confirm Windows actually
+1. **Get [PR #19](https://github.com/eliminated/nerdv3/pull/19) merged** — all eight gates were
+   run green at the end of the P32B session — then `git checkout main && git pull` and delete
+   `feat/p32b-escape-log`. Merging is usually permission-blocked for the agent — ask Isaac rather
+   than working around it.
+2. **Two things owed at the keyboard**, neither provable headlessly: confirm Windows actually
    delivers `blur`/`focus` and the `powerMonitor` lock pair (the smoke **emits them
    synthetically**, because a `show: false` window never holds OS focus); and check whether the
    fullscreen transition at focused-session start emits a `blur` of its own, which would write a

@@ -2,29 +2,26 @@
 
 > ## ⏩ LATEST (2026-08-12, "P32B — the escape log" session) — READ THIS FIRST
 >
-> **State:** on **`feat/p32b-escape-log`**, clean, pushed. Last commit **`5a60c7e`**.
+> **State:** on **`feat/p32b-escape-log`**, clean, pushed. Last commit **`5a60c7e`** (+ docs).
 > **[PR #19](https://github.com/eliminated/nerdv3/pull/19) is OPEN**, awaiting Isaac's
 > squash-merge. **PR #18 (P32A) was already merged** when this session started.
 > **400 tests (82 app + 200 core + 122 ui).** Smoke is **32 checks**, up from 27.
+> **All eight gates green**, re-run at the end of the session: `test`, `typecheck`, `lint`,
+> `verify:sqlite`, `verify:builds`, both smokes, `verify:crash`.
 >
-> ### ⚠️ THREE GATES ARE BLOCKED BY THE DESKTOP, NOT BY THE CODE — read before re-running
+> ### ⚠️ AN ENVIRONMENT PRECONDITION THAT COST AN HOUR — record it, do not rediscover it
 >
-> `smoke`, `smoke:test` and `verify:crash` each fail on **one** assertion:
-> `the focused window is fullscreen and topmost — saw: fullscreen=true topmost=false`
-> (and `verify:crash`'s equivalent, `=== CRASH ARM RESTRICTED ===`).
+> **Windows refuses `WS_EX_TOPMOST` to other windows while an exclusive-fullscreen application
+> holds the foreground.** With a fullscreen game running, `smoke`, `smoke:test` AND `verify:crash`
+> all fail on exactly one assertion —
+> `the focused window is fullscreen and topmost — saw: fullscreen=true topmost=false`, and
+> `verify:crash`'s equivalent `=== CRASH ARM RESTRICTED ===` — while every other check in all
+> three harnesses passes.
 >
-> **This is environmental and it is NOT P32B's doing** — verified by stashing the whole slice and
-> reproducing it on unmodified `main`. All three passed earlier in the same session, on the same
-> commits. **Windows refuses `WS_EX_TOPMOST` to other windows while an exclusive-fullscreen
-> application holds the foreground**, and a fullscreen game (Cities: Skylines II) was running from
-> roughly 11:00 onward. Every other check in all three harnesses passes, including all five new
-> escape-log checks.
->
-> **Action for Isaac: close any fullscreen application and re-run those three.** If the assertion
-> still fails with nothing fullscreen, THEN it is a real regression in P32A's window state
-> machine. The precondition is now recorded in a comment beside the check itself.
->
-> The other five gates are green: `test`, `typecheck`, `lint`, `verify:sqlite`, `verify:builds`.
+> That signature means **check the desktop, not the code**. It was diagnosed by stashing the
+> entire slice and reproducing it on unmodified `main`, having passed on the same commits an hour
+> earlier; closing the game turned all three green immediately. Both directions confirmed. The
+> precondition now lives in a comment beside the check itself.
 >
 > ### What P32B built
 >
@@ -77,8 +74,8 @@
 >
 > ### ▶ DO THIS NEXT
 >
-> 1. **Close any fullscreen app, re-run `smoke`, `smoke:test`, `verify:crash`**, then squash-merge
->    [PR #19](https://github.com/eliminated/nerdv3/pull/19) and delete the branch.
+> 1. **Squash-merge [PR #19](https://github.com/eliminated/nerdv3/pull/19)** and delete the branch.
+>    All eight gates were run green at the end of the session.
 > 2. **Still owed, and unverifiable headlessly:** confirm at the keyboard that Windows actually
 >    delivers `blur`/`focus` and the `powerMonitor` lock pair — the smoke **emits them
 >    synthetically**, because a `show: false` window never holds OS focus. Also worth one look:
