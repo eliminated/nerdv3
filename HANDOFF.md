@@ -11,9 +11,11 @@
 NerdyApp is an offline-first desktop study timer: you pick a subject, run a session, rate it
 afterwards, and the app keeps an honest record of how focused you actually were. It is being
 rebuilt in **Electron + Vue 3 + TypeScript** (build iteration **V3**); Phases 0–2 are re-implemented,
-merged, and **verified against the real product**. Phase 3 ("Focused mode") is underway: its first
-slice **P32A is complete and sitting on [PR #18](https://github.com/eliminated/nerdv3/pull/18),
-CI green, unmerged**. **Your first move: get PR #18 merged, then start P32B (the escape log).**
+merged, and **verified against the real product**. Phase 3 ("Focused mode") is underway: **P32A is
+merged**, and **P32B (the escape log) is complete on
+[PR #19](https://github.com/eliminated/nerdv3/pull/19), unmerged**. **Your first move: close any
+fullscreen application, re-run the three window-dependent gates, then get PR #19 merged.** See the
+warning below — three gates are blocked by the desktop, not by the code.
 
 ## Grand master plan / vision
 
@@ -44,10 +46,23 @@ The app genuinely runs and does all of this, verified in the built product:
 - **Stats**: history rows expanding in place to the real survey and interruption log.
 - Crash recovery, one-button backup, and a guard that refuses to open a database whose shape has
   drifted from frozen schema v1.
-- **Phase 3 Tier 1, on PR #18 only:** choosing Focus makes the window fullscreen + always-on-top +
+- **Phase 3 Tier 1 (merged):** choosing Focus makes the window fullscreen + always-on-top +
   display-awake, and closing mid-session costs a decision that is logged either way.
+- **The escape log, on PR #19 only:** leaving a focused session is recorded as one `app_switch` row
+  per *completed* switch-away — written on the way back, with its real duration, never naming the
+  application — plus `device_locked` for the lock/unlock pair. Coming back raises a
+  one-interaction prompt, and main's writes refresh the renderer through the existing doorbell.
 
-**363 tests** (59 app + 200 core + 104 ui). Eight verification gates, all green.
+**400 tests** (82 app + 200 core + 122 ui). Smoke is **32 checks**.
+
+> ### ⚠️ Three gates currently fail for an environmental reason
+>
+> `smoke`, `smoke:test` and `verify:crash` each fail on **one** assertion —
+> `fullscreen=true topmost=false`. **Windows refuses always-on-top to other windows while an
+> exclusive-fullscreen application holds the foreground**, and a fullscreen game was running.
+> Verified not to be P32B's doing by stashing the whole slice and reproducing it on unmodified
+> `main`; all three passed earlier in the same session. **Close any fullscreen app and re-run.**
+> The other five gates are green.
 
 ## Previously completed (earlier sessions)
 
@@ -64,23 +79,25 @@ The app genuinely runs and does all of this, verified in the built product:
 
 ## Immediate next steps — start here
 
-1. **Get PR #18 merged** (CI is already green on both jobs), then `git checkout main && git pull`
-   and delete the branch. Merging may be permission-blocked for you — if `gh pr merge 18 --squash`
-   is refused, ask Isaac to merge rather than working around it.
-2. **Start P32B — the escape log**, on `feat/p32b-escape-log` off `main`. Scope is §3 of
-   `docs/superpowers/specs/2026-08-11-p32-focused-mode-design.md`:
-   - `app_switch` written on **return**, one row per *completed* switch-away (mirrors the
-     one-row-per-completed-pause law). None while paused; none for plain sessions.
-   - `device_locked` via `powerMonitor`, same completed-event shape.
-   - **Push-driven freshness**: the main-process writes invalidate the renderer's read state
-     through the existing doorbell — decision C1's promise, cashed a second time.
-3. **Write the P32B plan first** (`docs/superpowers/plans/`), following the house pattern of the
-   P32A plan: numbered tasks, each with the code, a named failure mode per test, and a red probe.
+1. **Close any fullscreen application, then re-run the three window-dependent gates** from
+   `desktop/packages/app`: `npm run smoke`, `npm run smoke:test`, `npm run verify:crash`. If the
+   always-on-top assertion still fails with nothing fullscreen, that *is* a real regression in
+   P32A's window state machine and should be chased. Otherwise it was the desktop.
+2. **Get [PR #19](https://github.com/eliminated/nerdv3/pull/19) merged**, then
+   `git checkout main && git pull` and delete `feat/p32b-escape-log`. Merging is usually
+   permission-blocked for the agent — ask Isaac rather than working around it.
+3. **Two things owed at the keyboard**, neither provable headlessly: confirm Windows actually
+   delivers `blur`/`focus` and the `powerMonitor` lock pair (the smoke **emits them
+   synthetically**, because a `show: false` window never holds OS focus); and check whether the
+   fullscreen transition at focused-session start emits a `blur` of its own, which would write a
+   phantom `app_switch` row and pop the return prompt the moment a focused session begins.
 
 ## Future plans / roadmap
 
 - **P32C — `idle_timeout`**, gated on decision **E1**: the threshold `N` is chosen from the real
   escape data P32A/B produce, alongside deferred decision D2. Not scheduled until that data exists.
+  Note `MIN_AWAY_MS` (1s, the switch-away floor) is **deliberately not** `N` — different number,
+  different question.
 - Then **Phase 4** (topics & mastery) → **Phase 5** (streaks, analytics) → **Phase 6** (goals) →
   v1.0. `docs/masterplan.md` §7 is the sequence.
 
@@ -113,8 +130,14 @@ The app genuinely runs and does all of this, verified in the built product:
 
 ## ⚠️ The lesson this project keeps re-learning
 
-**Every dedicated review has found a real defect — nine slices, nine findings — and the expensive
-ones live in the *plan*, not the typing.** P32A's review found a genuine safety-rule violation:
+**Every dedicated review has found a real defect — ten slices, ten findings — and the expensive
+ones live in the *plan*, not the typing.** P32B's review found that a rule written in its own plan
+("each kind is closed only by its own signal") wedged the watcher whenever a screen lock arrived
+without its unlock, and swallowed a real escape whenever the focus beat the unlock. It also found
+a test that **could not fail** for the wedge it was named after, and that the app's own
+"Open Windows settings" button logged a false escape every time a user followed its advice.
+
+P32A's review found a genuine safety-rule violation:
 exit friction had become a *lock*. After a renderer crash the window refused every close forever;
 Task Manager was the only way out, and the session then returned as `crashed` (unratable), so the
 user lost the survey for real study time too. **The plan specified the flag that caused it, and the
@@ -133,10 +156,10 @@ Run everything from `desktop/` unless noted. **`cd` does not change drive in cmd
 
 | Command | What it does |
 |---|---|
-| `npm test` | all workspaces — expect **363 passing** |
+| `npm test` | all workspaces — expect **400 passing** (82 app + 200 core + 122 ui) |
 | `npm run typecheck` · `npm run lint` | must exit 0 |
 | `npm run verify:sqlite` | proves `node:sqlite` works in Electron |
-| `cd packages/app && npm run smoke` | product build, real SQLite, throwaway data dir — **27 checks** |
+| `cd packages/app && npm run smoke` | product build, real SQLite, throwaway data dir — **32 checks**. Close any fullscreen app first, or the always-on-top check fails for reasons that have nothing to do with the code |
 | `cd packages/app && npm run smoke:test` | fixture build, opens no database |
 | `cd packages/app && npm run verify:crash` | kills a live session and asserts recovery + fail-open |
 | `cd packages/app && npm run verify:builds` | proves no fixture data in the product bundle |
@@ -151,6 +174,7 @@ Run everything from `desktop/` unless noted. **`cd` does not change drive in cmd
 | `desktop/packages/ui/` | every Vue component; imports no Electron, takes a `Gateway` |
 | `desktop/packages/app/` | main, preload, renderer entry; `shared/ipc.ts` is the allowlist |
 | `desktop/packages/app/src/main/exit-friction.ts` | the fail-open exit flow — read its header before editing |
+| `desktop/packages/app/src/main/escape-log.ts` | the absence state machine — its header carries the law and why the rules are what they are |
 
 ## Environment / setup notes
 

@@ -1,5 +1,24 @@
 # P32B — the escape log: Implementation Plan
 
+> **STATUS: implemented, and the plan below is the pre-review version.** Five things changed
+> during execution, all recorded in the PR and the handoff. Read these before treating any
+> section below as current:
+>
+> 1. **F1/F2 answered by Isaac:** `device_locked` is focused-only; the return prompt greets an
+>    `app_switch` only.
+> 2. **"Each kind is closed only by its own signal" was WRONG and is gone.** The review broke it
+>    twice (a lock with no unlock wedged the watcher; a focus beating the unlock swallowed the
+>    next real escape). The rule is now **the first return signal wins**, with the kind decided by
+>    how the absence started.
+> 3. **Two new behaviours the plan did not anticipate:** `screenUnlocked` re-arms when the window
+>    is not in the foreground (an edge machine needs the level read exactly once), and
+>    `expectOwnForegroundChange()` mutes the blur caused by the app's own DND link and save
+>    dialog — otherwise following the app's own advice logged a false escape.
+> 4. **The store subscribes at construction**, rather than forwarding `onSessionEvent` through:
+>    the planned shape made freshness conditional on a view being mounted.
+> 5. **Three tests named in this plan could not fail** for the property they named and were
+>    rewritten (the wedge test, the duration-clamp test, the survey-suppression test).
+
 > **For agentic workers:** hybrid mode (Isaac's standing choice): inline execution, with **one
 > dedicated independent review target — the absence state machine (Task 1)** — dispatched before
 > the PR merges. Steps use checkbox syntax for tracking. Spec:
