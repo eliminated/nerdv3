@@ -355,6 +355,42 @@ async function runSmokeFlow(win: BrowserWindow): Promise<boolean> {
   check('the distraction count reads ×1', countText.includes('×1'), countText);
 
   /*
+   * 6a. THE ESCAPE LOG (P32B).
+   *
+   * ⚠️ THE EVENTS ARE SYNTHETIC, AND THAT LIMIT IS REAL. The smoke window is
+   * created with `show: false`, so it never holds OS focus and a genuine
+   * blur/focus pair is not available headlessly. `BrowserWindow` and
+   * `powerMonitor` are EventEmitters, so emitting drives the identical
+   * listeners, the real watcher, the real insert and the real render — what it
+   * does NOT prove is that Windows delivers those events at all. That stays on
+   * the manual list, with the visual walkthrough.
+   */
+  win.emit('blur');
+  await wait(1300); // over the floor, so this is an interruption and not flicker
+  win.emit('focus');
+  const backUp = await waitFor('return-prompt');
+  check('coming back from a switch-away raises the return prompt', backUp, String(backUp));
+  await click('return-dismiss');
+  check(
+    'the return prompt is dismissed in one interaction',
+    (await js('document.querySelector(\'[data-testid="return-prompt"]\') === null')) as boolean,
+    await text(),
+  );
+
+  // A flick, deliberately under the floor: this must leave NO row. Without it
+  // the debounce could be deleted and every check here would stay green.
+  win.emit('blur');
+  await wait(120);
+  win.emit('focus');
+  await settle();
+
+  // The lock pair, the second kind. No prompt for this one (decision F2).
+  powerMonitor.emit('lock-screen');
+  await wait(1300);
+  powerMonitor.emit('unlock-screen');
+  await settle();
+
+  /*
    * 6b. EXIT FRICTION. Ask the OS to close the window mid-session.
    *
    * This is the one check that exercises the whole loop through a real
@@ -461,6 +497,26 @@ async function runSmokeFlow(win: BrowserWindow): Promise<boolean> {
    */
   check('the refused exit was logged', detail.includes('Exit attempt'), detail);
   check('...and recorded as REFUSED, not as a departure', detail.includes('stayed'), detail);
+
+  /*
+   * And the escapes (P32B), read back the same way — out of the database,
+   * through the real projection, rendered by the real view. Nothing else in the
+   * repo drives a blur through to a row: the watcher's unit tests use a fake
+   * `logEscape`, so the repository call, the `blocked: false`, the kind
+   * reaching `assertKind`, and the label in `interruptionLabel` are all only
+   * exercised here.
+   */
+  check('the switch-away was logged', detail.includes('Switched away'), detail);
+  check('the screen lock was logged', detail.includes('Screen locked'), detail);
+  // The debounce, in the artefact. Two blur/focus pairs happened and one was
+  // under the floor: a second row here means the floor is not applied where it
+  // matters, and the escape data decision E1 must be made from would be mostly
+  // flicker.
+  check(
+    'the sub-second flick was NOT logged',
+    (detail.match(/Switched away/g) ?? []).length === 1,
+    detail,
+  );
 
   /*
    * 9. THE SECURITY CHECK, run BEFORE the leave path — which destroys the
@@ -971,10 +1027,28 @@ export function start(bindings: AppBindings): void {
       }
 
       const ok = await runSmokeFlow(win);
-      if (!ok) {
-        const html = (await win.webContents.executeJavaScript(
-          'document.documentElement.outerHTML',
-        )) as string;
+      /*
+       * THE DUMP IS GUARDED, AND THE GUARD IS THE DIFFERENCE BETWEEN A FAILURE
+       * AND A HANG.
+       *
+       * The flow's last step destroys the window on purpose (the leave path).
+       * Reaching for `win.webContents` afterwards throws "Object has been
+       * destroyed", and because this whole block sits inside a voided
+       * `app.whenReady().then(...)`, that became an UNHANDLED REJECTION: the
+       * verdict never printed, `app.exit` never ran, and the process sat there
+       * until something killed it.
+       *
+       * So every failure occurring after the leave step reported as a timeout
+       * rather than as a failure — a hang, which is the worst shape a check can
+       * have because it looks like work. Found by probing the P32B debounce
+       * red: the check failed correctly and the run then hung instead of saying
+       * so. This is the same "never settles on a torn-down webContents" trap
+       * `clickNoWait` documents, still live on the failure path.
+       */
+      if (!ok && !win.isDestroyed()) {
+        const html = (await win.webContents
+          .executeJavaScript('document.documentElement.outerHTML')
+          .catch((error: unknown) => `<unavailable: ${String(error)}>`)) as string;
         console.log('=== OUTER HTML ===');
         console.log(html.slice(0, 2000));
       }
