@@ -40,15 +40,40 @@ export interface Store {
 
   backupDatabase(): Promise<string | null | undefined>;
 
-  // ── Focused mode (P32A). Invalidate nothing: the exit rows land in a
-  // session detail nobody has open while the prompt is up, and P32B's push
-  // freshness is the doorbell's job, not these mutations'. ─────────────────
+  // ── Focused mode (P32A). These three invalidate nothing themselves: the
+  // exit rows land in a session detail nobody has open while the prompt is up,
+  // and freshness for main-process writes is the DOORBELL's job — see the push
+  // row of the invalidation map below. ─────────────────────────────────────
   resolveExitAttempt(stay: boolean): Promise<void>;
   completeExit(): Promise<void>;
   openDndSettings(): Promise<void>;
-  /** Subscribe to main's doorbell. A gateway without pushes never rings. */
+  /**
+   * Subscribe to main's doorbell. A gateway without pushes never rings.
+   *
+   * The store wraps the subscription rather than merely forwarding it: a ring
+   * is the only signal the renderer gets that something it can read has
+   * changed underneath it, so the invalidation happens HERE, in the file that
+   * owns the map, and the caller gets the event for its UI.
+   */
   onSessionEvent(cb: (e: { kind: string }) => void): () => void;
 }
+
+/**
+ * THE PUSH ROW OF THE INVALIDATION MAP (P32B — decision C1, cashed a second time).
+ *
+ * P32A opened the doorbell with one consumer: a close to answer. P32B is the
+ * producer C1 was deferred for — main writes escape rows the renderer never
+ * asked for, and this is the one call site that turns them into freshness.
+ *
+ * Keyed by kind and DATA, like the mutation map below, so it is tested the same
+ * way: by counting the reads the gateway actually receives.
+ *
+ * `exit_attempt` is deliberately absent. That doorbell rings when main has
+ * INTERCEPTED a close — before any row exists, and possibly before any row ever
+ * does, since the user may choose to stay. Re-reading on it would read ahead of
+ * the write.
+ */
+const PUSH_REFRESHES_LIVE_DETAIL: ReadonlySet<string> = new Set(['app_switch', 'device_locked']);
 
 /**
  * DECISION C1 (spec §4). The renderer's read state as named resources, with
@@ -86,6 +111,48 @@ export function createStore(gateway: Gateway): Store {
     details.set(sessionId, created);
     return created;
   };
+
+  /**
+   * Invalidates the live session's detail IF the renderer is holding one.
+   *
+   * `sessionDetail()` would CREATE the resource, which is wrong twice over: the
+   * map deliberately holds only rows the user expanded, and inventing one here
+   * would invalidate something nothing is showing. Only a cached detail can be
+   * stale.
+   *
+   * The push carries `{ kind }` and nothing else — no session id, by design, so
+   * that the doorbell cannot become a data channel — which means the id comes
+   * from the renderer's own view of what is live. With nothing loaded there is
+   * nothing to name, and nothing is invalidated.
+   */
+  function refreshLiveDetail(): void {
+    const state = activeSession.state.value;
+    const id = state.status === 'ready' ? (state.value?.id ?? null) : null;
+    if (id === null) return;
+    details.get(id)?.invalidate();
+  }
+
+  /**
+   * The UI subscribers to main's doorbell. The store's own invalidation is NOT
+   * one of them.
+   *
+   * THE STORE SUBSCRIBES AT CONSTRUCTION, once, rather than at the moment some
+   * component asks. Forwarding `onSessionEvent` straight through made freshness
+   * conditional on a view having mounted and stayed mounted — the read state
+   * would silently stop being refreshed the instant the shell unsubscribed,
+   * which is not a property anything would notice until data was wrong on
+   * screen. Invalidation belongs to the file that owns the map.
+   *
+   * A gateway without pushes (the fixture build, a component test with no
+   * preload) leaves this inert, which is true of those builds.
+   */
+  const pushListeners = new Set<(e: { kind: string }) => void>();
+  gateway.onSessionEvent?.((e) => {
+    // Before the callbacks, so the reload is already in flight by the time a
+    // prompt goes up.
+    if (PUSH_REFRESHES_LIVE_DETAIL.has(e.kind)) refreshLiveDetail();
+    for (const cb of [...pushListeners]) cb(e);
+  });
 
   const notice = ref<Notice | null>(null);
 
@@ -209,7 +276,13 @@ export function createStore(gateway: Gateway): Store {
     openDndSettings: async () => {
       await run(() => gateway.openDndSettings(), []);
     },
-    onSessionEvent: (cb) => gateway.onSessionEvent?.(cb) ?? (() => undefined),
+    // A UI subscription onto the store's own single gateway subscription.
+    // Returns unsubscribe, and unsubscribing removes the CALLBACK — never the
+    // store's invalidation, which outlives every component.
+    onSessionEvent: (cb) => {
+      pushListeners.add(cb);
+      return () => pushListeners.delete(cb);
+    },
   };
 }
 
