@@ -7,6 +7,7 @@ import { useStore } from '../data/store.js';
 import ExitPrompt from '../session/ExitPrompt.vue';
 import FocusBar from '../session/FocusBar.vue';
 import ModePrompt from '../session/ModePrompt.vue';
+import ReturnPrompt from '../session/ReturnPrompt.vue';
 import SurveyDialog, { type SurveyResult } from '../session/SurveyDialog.vue';
 import MockStamp from './MockStamp.vue';
 import GoalsView from '../views/GoalsView.vue';
@@ -70,9 +71,13 @@ onMounted(() => {
 });
 
 /**
- * The doorbell (decision C1's one door, P32A). Main rings it when it has
- * intercepted something the renderer must answer — today, exactly one thing:
- * a window close during a focused session.
+ * The doorbell (decision C1's one door, P32A; second consumer P32B). Main rings
+ * it when it has done something the renderer needs to react to: a window close
+ * it intercepted, or an escape it has just written.
+ *
+ * This handler is the UI half only. The read state that a main-process write
+ * makes stale is invalidated by the STORE, on its own subscription, so
+ * freshness does not depend on this component being mounted.
  *
  * Unsubscribed on unmount. A gateway without pushes (the fixture build, every
  * component test that mounts without a preload) returns a no-op unsubscribe
@@ -82,6 +87,11 @@ let unsubscribe: (() => void) | null = null;
 onMounted(() => {
   unsubscribe = store.onSessionEvent((e) => {
     if (e.kind === 'exit_attempt') pendingExit.value = true;
+    // Decision F2: the prompt greets a switch-away, not an unlock — coming back
+    // from a locked screen is already a deliberate act, whereas the reflexive
+    // alt-tab is the thing this prompt exists to interrupt. Both kinds are
+    // logged either way; only one is worth a dialog.
+    if (e.kind === 'app_switch') pendingReturn.value = true;
   });
 });
 onUnmounted(() => {
@@ -106,6 +116,11 @@ const pendingSubject = ref<{ id: string; name: string } | null>(null);
 const surveyFor = ref<string | null>(null);
 /** The exit prompt is up, waiting on the user's answer. */
 const pendingExit = ref(false);
+/**
+ * A switch-away has been logged and the user is back. Acknowledge-only: the row
+ * already exists, so there is nothing to answer and nothing to write.
+ */
+const pendingReturn = ref(false);
 /**
  * The user chose to leave, and the survey has not finished yet.
  *
@@ -134,6 +149,10 @@ const liveSnapshot = computed(() => {
 watch(liveSnapshot, (snapshot) => {
   if (snapshot === null) {
     pendingExit.value = false;
+    // Same rule for the return prompt, which is reachable the same way: the
+    // E4 flush writes an app_switch row when a session ends while the user is
+    // away, and its doorbell can land after the session is already gone.
+    pendingReturn.value = false;
   }
 });
 
@@ -302,6 +321,20 @@ function skipSurvey(): void {
       :snapshot="liveSnapshot"
       @stay="keepStudying"
       @leave="leaveSession"
+    />
+
+    <!--
+      Last, and suppressed while anything else is up. The exit prompt and the
+      survey are DECISIONS; this is an acknowledgement, and two dialogs sharing
+      z-index 200 would let the user answer the wrong one. Reachable: the exit
+      prompt is on screen, the user switches away and comes back. Nothing is
+      lost by waiting — the row is already written, and the flag survives until
+      the decision in front of it is answered.
+    -->
+    <ReturnPrompt
+      v-if="pendingReturn && !pendingExit && surveyFor === null && liveSnapshot !== null"
+      :snapshot="liveSnapshot"
+      @dismiss="pendingReturn = false"
     />
 
     <footer class="status">
