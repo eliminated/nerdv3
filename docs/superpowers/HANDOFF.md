@@ -1,6 +1,93 @@
 # Session Handoff — NerdyApp Companion (build iteration **V3** — desktop stack changed 2026-07-27)
 
-> ## ⏩ LATEST (2026-08-11, "Phase 3 — R1 spike, P32 design/plan, P32A COMPLETE" session) — READ THIS FIRST
+> ## ⏩ LATEST (2026-08-12, "P32B — the escape log" session) — READ THIS FIRST
+>
+> **State:** on **`feat/p32b-escape-log`**, clean, pushed. Last commit **`5a60c7e`** (+ docs).
+> **[PR #19](https://github.com/eliminated/nerdv3/pull/19) is OPEN**, awaiting Isaac's
+> squash-merge. **PR #18 (P32A) was already merged** when this session started.
+> **400 tests (82 app + 200 core + 122 ui).** Smoke is **32 checks**, up from 27.
+> **All eight gates green**, re-run at the end of the session: `test`, `typecheck`, `lint`,
+> `verify:sqlite`, `verify:builds`, both smokes, `verify:crash`.
+>
+> ### ⚠️ AN ENVIRONMENT PRECONDITION THAT COST AN HOUR — record it, do not rediscover it
+>
+> **Windows refuses `WS_EX_TOPMOST` to other windows while an exclusive-fullscreen application
+> holds the foreground.** With a fullscreen game running, `smoke`, `smoke:test` AND `verify:crash`
+> all fail on exactly one assertion —
+> `the focused window is fullscreen and topmost — saw: fullscreen=true topmost=false`, and
+> `verify:crash`'s equivalent `=== CRASH ARM RESTRICTED ===` — while every other check in all
+> three harnesses passes.
+>
+> That signature means **check the desktop, not the code**. It was diagnosed by stashing the
+> entire slice and reproducing it on unmodified `main`, having passed on the same commits an hour
+> earlier; closing the game turned all three green immediately. Both directions confirmed. The
+> precondition now lives in a comment beside the check itself.
+>
+> ### What P32B built
+>
+> - **`EscapeWatcher`** (`app/src/main/escape-log.ts`) — the absence state machine, pure, no
+>   Electron. One row per **completed** absence, written on the return. Starts only for a focused,
+>   **running** session (E3/E4). A session that ends while the user is away still gets its row; one
+>   that *pauses* while away writes nothing, because the pause row already covers that span.
+> - **`device_locked`** via `powerMonitor`, same shape. **Decisions F1/F2, taken by Isaac this
+>   session:** `device_locked` is focused-only, mirroring `app_switch`; the return prompt greets an
+>   `app_switch` only.
+> - **Push-driven freshness** — C1's promise cashed a second time, as a kind-keyed map that is
+>   data, tested by counting gateway reads. `exit_attempt` invalidates **nothing**: that doorbell
+>   rings when main has *intercepted* a close, before any row exists.
+> - **`ReturnPrompt`** — one control, one interaction, Escape does the same, suppressed while the
+>   exit prompt is up.
+> - **No new IPC surface.** `CHANNELS` is still 17, `EVENTS` still 1, no schema change.
+>
+> ### ⚠️ THE REVIEW AGAIN FOUND THE EXPENSIVE DEFECTS — ten slices, ten findings
+>
+> **A test that could not fail for the property it named.** "a failed write does not wedge the
+> watcher" kept writes failing forever, so both halves rejected either way and `events` stayed
+> empty either way — the review proved the wedge mutation passed it. Fixed with a `healWrites` and
+> a **fresh-duration** assertion (8s, not 13s); the mutation now fails with exactly that.
+>
+> **The plan's own rule was wrong.** "Each kind is closed only by its own signal" broke twice: a
+> `lock-screen` with no paired `unlock-screen` wedged the watcher for the rest of the session, and
+> a `focus` beating the unlock swallowed the *next* real escape whole. **The first return signal
+> now wins**, kind decided by how the absence started.
+>
+> **The app logged its own actions as the user's escapes.** "Open Windows settings" — the DND
+> advice R1 left us with, shown only during focused sessions — foregrounded Settings, wrote an
+> `app_switch` row and raised "You stepped away". Every session where someone followed the app's
+> own advice carried a false escape. `expectOwnForegroundChange()` mutes exactly one departure;
+> the backup save dialog gets the same treatment.
+>
+> **Unlocking into another application recorded nothing.** The machine arms on a `blur`, and a
+> window that never regained focus fires no further one.
+>
+> ### ⚠️ A HANG THAT MADE FAILURES LOOK LIKE TIMEOUTS — fixed
+>
+> On failure the smoke dumps `outerHTML`, and the flow's last step destroys the window on purpose.
+> `win.webContents` then threw "Object has been destroyed" into a voided `whenReady().then`, so
+> the verdict never printed and `app.exit` never ran. **Every failure occurring after the leave
+> step reported as a timeout rather than as a failure.** Found because a probe failed correctly and
+> then hung. Same "never settles on a torn-down webContents" trap `clickNoWait` already documents.
+>
+> **Two process-hygiene notes:** killing `npm run smoke` with `timeout` leaves the Electron tree
+> alive (the crash harness uses `taskkill /F` on the TREE for exactly this reason), and a stray
+> armed instance holds fullscreen, always-on-top and a display-sleep blocker until killed by hand.
+>
+> ### ▶ DO THIS NEXT
+>
+> 1. **Squash-merge [PR #19](https://github.com/eliminated/nerdv3/pull/19)** and delete the branch.
+>    All eight gates were run green at the end of the session.
+> 2. **Still owed, and unverifiable headlessly:** confirm at the keyboard that Windows actually
+>    delivers `blur`/`focus` and the `powerMonitor` lock pair — the smoke **emits them
+>    synthetically**, because a `show: false` window never holds OS focus. Also worth one look:
+>    whether the fullscreen/always-on-top transition at focused-session start emits a `blur` of its
+>    own, which would write a phantom `app_switch` row and raise the return prompt the moment a
+>    focused session begins. The review flagged it as suspected-but-unverified.
+> 3. **P32C — `idle_timeout`**, still gated on decision **E1**: `N` comes from the real data
+>    P32A/B now produce, alongside D2. `MIN_AWAY_MS` (1s) is the switch-away floor and is
+>    **deliberately not** `N`.
+>
+> ---
+> ## ⏪ PREVIOUS (2026-08-11, "Phase 3 — R1 spike, P32 design/plan, P32A COMPLETE" session)
 >
 > **State:** on **`feat/p32a-focused-shell`**, clean, pushed. Last commit **`e6e3ade`**.
 > **[PR #18](https://github.com/eliminated/nerdv3/pull/18) is OPEN, CI green on both jobs**,

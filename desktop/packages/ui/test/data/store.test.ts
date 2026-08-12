@@ -194,6 +194,172 @@ test('saveSurvey invalidates that session detail and NOT history', async () => {
   });
 });
 
+/**
+ * THE PUSH ROW OF THE INVALIDATION MAP (P32B, decision C1 cashed a second time).
+ *
+ * Main is the only writer the renderer cannot see coming. These are counted the
+ * same way every mutation row above is — by the reads the gateway actually
+ * received — so a dropped row shows up as a resource that did not reload.
+ */
+
+test('the doorbell invalidates the LIVE session detail, and only that one', async () => {
+  /*
+   * What a main-process write makes stale is exactly one thing: the event log
+   * of the session it was written for.
+   *
+   * Fails three ways: if the row is dropped (no reload, so the escape never
+   * appears); if it invalidates every cached detail (an unrelated session
+   * re-reads for nothing, and the read is against data that did not change);
+   * and if it invalidates history or the active session, neither of which a log
+   * row touches.
+   */
+  const id = await aSubject();
+  // An older, ended session whose detail the user has expanded in Stats.
+  await store.startSession(id);
+  await store.endSession();
+  const older = fake.repos.store.sessions[0]!.id;
+  await store.sessionDetail(older).ensure();
+  // ...and the live one main is writing to.
+  await store.startSession(id, 'focused');
+  const live = fake.repos.store.sessions[1]!.id;
+  await store.sessionDetail(live).ensure();
+  await warmed();
+
+  fake.emitSessionEvent('app_switch');
+  await flush();
+
+  expect(reloads(fake.calls)).toEqual([`loadSessionDetail:${live}`]);
+});
+
+test('device_locked invalidates the same row; exit_attempt invalidates nothing', async () => {
+  /*
+   * The asymmetry is the point, and it is why the map is data rather than an
+   * `if`. `app_switch` and `device_locked` ring AFTER their row exists.
+   * `exit_attempt` rings when main has INTERCEPTED a close — before any row is
+   * written, and possibly before any row ever is, since the user may stay.
+   *
+   * Fails if someone invalidates on every kind. That reads as harmless and is
+   * not: it re-reads ahead of a write that has not happened, and it teaches the
+   * map that the doorbell means "a row landed" when for this kind it means
+   * "answer me".
+   */
+  const id = await aSubject();
+  await store.startSession(id, 'focused');
+  const live = fake.repos.store.sessions[0]!.id;
+  await store.sessionDetail(live).ensure();
+  await warmed();
+
+  fake.emitSessionEvent('exit_attempt');
+  await flush();
+  expect(reloads(fake.calls)).toEqual([]);
+
+  fake.emitSessionEvent('device_locked');
+  await flush();
+  expect(reloads(fake.calls)).toEqual([`loadSessionDetail:${live}`]);
+});
+
+test('the doorbell provokes no read for a detail nobody has open', async () => {
+  /*
+   * Only a detail the user actually expanded can be stale on screen, so a push
+   * for one nobody is showing must cost nothing. Fails if the handler reloads
+   * rather than invalidates, or if it fires unconditionally: every escape in
+   * every session would query the log for a view that is not mounted.
+   *
+   * ⚠️ WHAT THIS TEST CANNOT PROVE, recorded rather than implied by its name.
+   * The implementation uses `details.get(id)?.invalidate()` instead of
+   * `sessionDetail(id).invalidate()`, because the latter is a FACTORY and would
+   * populate a cache the store deliberately holds only expanded rows in — a
+   * privacy posture as much as a memory one. That difference is invisible from
+   * outside: `invalidate()` on a never-loaded resource marks it stale WITHOUT
+   * reading, so both spellings produce the same reads and the same later
+   * `ensure()`. Probed, and the swap stayed green. The cache-population half is
+   * held by the comment on `refreshLiveDetail` and by review, not by this.
+   */
+  const id = await aSubject();
+  await store.startSession(id, 'focused');
+  const live = fake.repos.store.sessions[0]!.id;
+  await warmed();
+
+  fake.emitSessionEvent('app_switch');
+  await flush();
+  expect(reloads(fake.calls)).toEqual([]);
+
+  // And nothing was read behind the scenes: the first ensure() is the FIRST read.
+  await store.sessionDetail(live).ensure();
+  expect(fake.calls.filter((c) => c === `loadSessionDetail:${live}`)).toHaveLength(1);
+});
+
+test('the reloaded detail CARRIES the row main just wrote', async () => {
+  // Counting the read alone would stay green against a reload that raced the
+  // write — the same defect the C1 review found in the mutation rows. The
+  // watcher pushes only after its insert resolves; this is the renderer half of
+  // that contract. Fails if freshness is claimed without the row appearing.
+  const id = await aSubject();
+  await store.startSession(id, 'focused');
+  const live = fake.repos.store.sessions[0]!.id;
+  await store.sessionDetail(live).ensure();
+  await warmed();
+
+  await fake.repos.interruptions.logSessionEvent({
+    sessionId: live,
+    kind: 'app_switch',
+    occurredAt: fake.now(),
+    durationS: 37,
+    blocked: false,
+  });
+  fake.emitSessionEvent('app_switch');
+  await flush();
+
+  const state = store.sessionDetail(live).state.value;
+  expect(state.status).toBe('ready');
+  expect(state.status === 'ready' ? state.value.interruptions : []).toEqual([
+    expect.objectContaining({ kind: 'app_switch', durationS: 37, blocked: false }) as unknown,
+  ]);
+});
+
+test('freshness does not depend on a component having subscribed', async () => {
+  /*
+   * The store subscribes to the gateway at CONSTRUCTION, and a UI subscription
+   * is a callback onto that. The first version forwarded `onSessionEvent`
+   * straight through, so the invalidation only existed while something was
+   * mounted and listening — every one of the tests above passed vacuously,
+   * because none of them subscribes.
+   *
+   * Fails if the subscription goes back to being lazy: read state would quietly
+   * stop refreshing the moment the shell unsubscribed, and nothing would notice
+   * until data was wrong on screen.
+   */
+  const id = await aSubject();
+  await store.startSession(id, 'focused');
+  const live = fake.repos.store.sessions[0]!.id;
+  await store.sessionDetail(live).ensure();
+  await warmed();
+
+  // Subscribe and immediately unsubscribe: no UI is listening any more.
+  store.onSessionEvent(() => undefined)();
+
+  fake.emitSessionEvent('app_switch');
+  await flush();
+  expect(reloads(fake.calls)).toEqual([`loadSessionDetail:${live}`]);
+});
+
+test('the doorbell still reaches the subscriber it wraps', async () => {
+  // The store now sits between the gateway and AppShell's handler. Fails if the
+  // invalidation wrapper swallows the callback — the exit prompt would stop
+  // appearing, and main would keep blocking closes with nothing on screen to
+  // answer them, which is the P32A trap all over again.
+  await warmed();
+  const seen: string[] = [];
+  const off = store.onSessionEvent((e) => seen.push(e.kind));
+
+  fake.emitSessionEvent('exit_attempt');
+  expect(seen).toEqual(['exit_attempt']);
+
+  off();
+  fake.emitSessionEvent('exit_attempt');
+  expect(seen, 'unsubscribe still unsubscribes').toEqual(['exit_attempt']);
+});
+
 test('a survey refused by core reports failure and writes nothing', async () => {
   // A crashed session can never be surveyed (data-model.md §5.1) — its rating
   // would drag a qualified day below Phase 5's threshold on a session the user

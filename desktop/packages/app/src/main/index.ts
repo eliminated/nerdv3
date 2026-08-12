@@ -1,8 +1,9 @@
 import { join } from 'node:path';
 
 import { SchemaDriftError, type Repositories } from '@nerdyapp/core';
-import { app, BrowserWindow, dialog, ipcMain, powerSaveBlocker, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, powerMonitor, powerSaveBlocker, shell } from 'electron';
 
+import { EscapeWatcher } from './escape-log.js';
 import { ExitController } from './exit-friction.js';
 import { FocusedModeController } from './focused-mode.js';
 import { pushSessionEvent, registerIpc } from './ipc.js';
@@ -317,6 +318,15 @@ async function runSmokeFlow(win: BrowserWindow): Promise<boolean> {
   // 'enter-full-screen' event fires a frame or two later, and always-on-top
   // reads false during the transition). The window flags are the truth, so we
   // wait for them to settle rather than assert on a frame mid-transition.
+  //
+  // ⚠️ ENVIRONMENT PRECONDITION, learned the hard way in P32B: close any
+  // EXCLUSIVE-FULLSCREEN application before running this. Windows refuses
+  // WS_EX_TOPMOST to other windows while one holds the foreground, so
+  // `isAlwaysOnTop()` reads false however correct the code is, and this check
+  // plus `verify:crash`'s `=== CRASH ARM RESTRICTED ===` both fail together
+  // with everything else green. That combination means "check the desktop",
+  // not "the restriction broke" — it was reproduced on an unmodified `main`
+  // while a fullscreen game was running, having passed minutes earlier.
   const restricted = await until(() => win.isFullScreen() && win.isAlwaysOnTop());
   check(
     'the focused window is fullscreen and topmost',
@@ -352,6 +362,61 @@ async function runSmokeFlow(win: BrowserWindow): Promise<boolean> {
     `document.querySelector('[data-testid="self-report-count"]')?.innerText ?? ''`,
   )) ?? '') as string;
   check('the distraction count reads ×1', countText.includes('×1'), countText);
+
+  /*
+   * 6a. THE ESCAPE LOG (P32B).
+   *
+   * ⚠️ THE EVENTS ARE SYNTHETIC, AND THAT LIMIT IS REAL. The smoke window is
+   * created with `show: false`, so it never holds OS focus and a genuine
+   * blur/focus pair is not available headlessly. `BrowserWindow` and
+   * `powerMonitor` are EventEmitters, so emitting drives the identical
+   * listeners, the real watcher, the real insert and the real render — what it
+   * does NOT prove is that Windows delivers those events at all. That stays on
+   * the manual list, with the visual walkthrough.
+   */
+  win.emit('blur');
+  await wait(1300); // over the floor, so this is an interruption and not flicker
+  win.emit('focus');
+  const backUp = await waitFor('return-prompt');
+  check('coming back from a switch-away raises the return prompt', backUp, String(backUp));
+  await click('return-dismiss');
+  check(
+    'the return prompt is dismissed in one interaction',
+    (await js('document.querySelector(\'[data-testid="return-prompt"]\') === null')) as boolean,
+    await text(),
+  );
+
+  // A flick, deliberately under the floor: this must leave NO row. Without it
+  // the debounce could be deleted and every check here would stay green.
+  win.emit('blur');
+  await wait(120);
+  win.emit('focus');
+  await settle();
+
+  /*
+   * The lock pair, the second kind. No prompt for this one (decision F2).
+   *
+   * The trailing `focus` is REQUIRED here and models what Windows does. When
+   * `unlock-screen` wins the race against `focus`, the watcher re-arms if the
+   * window is not yet in the foreground — otherwise a user who unlocks straight
+   * into another application is never recorded again. In the product the focus
+   * lands microseconds later and the debounce discards that re-armed absence;
+   * in the smoke the window is `show: false` and so reports unfocused forever,
+   * which left the re-armed absence open until the session end flushed it as a
+   * second, spurious `app_switch`. Emitting the focus immediately reproduces
+   * the real ordering rather than papering over the assertion.
+   */
+  powerMonitor.emit('lock-screen');
+  await wait(1300);
+  powerMonitor.emit('unlock-screen');
+  // AFTER the unlock handler has settled, not synchronously with it. The
+  // re-arm happens once `screenUnlocked`'s write resolves, so a focus emitted
+  // in the same tick lands BEFORE the absence it is supposed to close and
+  // no-ops — which is the inverse of the real ordering, where the OS focus
+  // arrives on a later turn of the loop.
+  await settle();
+  win.emit('focus');
+  await settle();
 
   /*
    * 6b. EXIT FRICTION. Ask the OS to close the window mid-session.
@@ -460,6 +525,26 @@ async function runSmokeFlow(win: BrowserWindow): Promise<boolean> {
    */
   check('the refused exit was logged', detail.includes('Exit attempt'), detail);
   check('...and recorded as REFUSED, not as a departure', detail.includes('stayed'), detail);
+
+  /*
+   * And the escapes (P32B), read back the same way — out of the database,
+   * through the real projection, rendered by the real view. Nothing else in the
+   * repo drives a blur through to a row: the watcher's unit tests use a fake
+   * `logEscape`, so the repository call, the `blocked: false`, the kind
+   * reaching `assertKind`, and the label in `interruptionLabel` are all only
+   * exercised here.
+   */
+  check('the switch-away was logged', detail.includes('Switched away'), detail);
+  check('the screen lock was logged', detail.includes('Screen locked'), detail);
+  // The debounce, in the artefact. Two blur/focus pairs happened and one was
+  // under the floor: a second row here means the floor is not applied where it
+  // matters, and the escape data decision E1 must be made from would be mostly
+  // flicker.
+  check(
+    'the sub-second flick was NOT logged',
+    (detail.match(/Switched away/g) ?? []).length === 1,
+    detail,
+  );
 
   /*
    * 9. THE SECURITY CHECK, run BEFORE the leave path — which destroys the
@@ -745,6 +830,21 @@ export function start(bindings: AppBindings): void {
     // against nothing — and no session can exist before the window either.
     const focused: { mode?: FocusedModeController } = {};
     const exiting: { ctrl?: ExitController } = {};
+    const escaping: { watcher?: EscapeWatcher } = {};
+
+    /**
+     * One place to swallow a rejected escape write, loudly.
+     *
+     * Every escape write is fire-and-forget from an OS event handler, so an
+     * uncaught rejection there is an unhandled rejection — which Node takes the
+     * process down for. Losing a row is a record we regret; losing the process
+     * mid-session is the user's study time.
+     */
+    const escapeFailed =
+      (why: string) =>
+      (error: unknown): void => {
+        console.error(`[nerdyapp] escape log (${why}) failed: ${String(error)}`);
+      };
 
     // Registered BEFORE the window exists, so the renderer cannot invoke a
     // channel that has no handler yet.
@@ -754,12 +854,32 @@ export function start(bindings: AppBindings): void {
       },
       repositories: opened.repositories,
       controller,
-      afterSessionMutation: () => focused.mode?.sync(controller.snapshot()),
+      afterSessionMutation: () => {
+        const snap = controller.snapshot();
+        focused.mode?.sync(snap);
+        // Fire-and-forget: reconciliation must not make a session mutation wait
+        // on a disk write, and E4's end-of-session flush is the only thing it
+        // can produce.
+        void escaping.watcher?.sync(snap).catch(escapeFailed('session change'));
+      },
       exit: {
         resolveExitAttempt: async (stay) => exiting.ctrl?.resolveExitAttempt(stay),
         completeExit: () => exiting.ctrl?.completeExit(),
         // Hard-coded, verified on this build in the R1 spike. Not a parameter.
-        openDndSettings: () => void shell.openExternal('ms-settings:quiethours'),
+        openDndSettings: () => {
+          /*
+           * THE APP IS SENDING THEM THERE, so the blur that follows is not an
+           * escape. Without this, the one button the focused UI puts in front
+           * of the user — "Open Windows settings", the DND advice R1 left us
+           * with — foregrounds Settings, writes an `app_switch` row, and raises
+           * "You stepped away" over the fullscreen window. Every focused
+           * session in which someone follows the app's own advice would carry a
+           * false escape, in a log that is append-only and is the dataset
+           * decision E1's `N` must be chosen from.
+           */
+          escaping.watcher?.expectOwnForegroundChange();
+          void shell.openExternal('ms-settings:quiethours');
+        },
       },
       backup:
         opened.backupTo === undefined
@@ -768,6 +888,10 @@ export function start(bindings: AppBindings): void {
               const backupTo = opened.backupTo;
               if (backupTo === undefined) return null;
               const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+              // Same reason as openDndSettings: a parentless native save dialog
+              // takes the foreground for as long as it is open, and the app
+               // opened it. That is not the user walking away.
+              escaping.watcher?.expectOwnForegroundChange();
               const { canceled, filePath } = await dialog.showSaveDialog({
                 title: 'Back up the NerdyApp database',
                 defaultPath: `nerdyapp-backup-${stamp}.db`,
@@ -844,6 +968,54 @@ export function start(bindings: AppBindings): void {
     });
 
     /*
+     * THE ESCAPE LOG (P32B). The law lives in EscapeWatcher; this is only the
+     * plumbing — which OS signals mean what, and how a completed absence
+     * reaches the database and then the renderer.
+     *
+     * `blur`/`focus` are the window's own events (WM_ACTIVATE underneath) and
+     * `powerMonitor` carries the lock pair. Neither tells this process WHICH
+     * application took over, and nothing here asks: the log records the kind of
+     * event and never the identity (data-model.md §3.6).
+     *
+     * `push` guards on isDestroyed, and that guard is load-bearing:
+     * `webContents.send` on a destroyed window THROWS, and an absence can still
+     * be in flight when completeExit destroys the window out from under it. The
+     * rejection would land in a `focus` handler with nothing to catch it.
+     */
+    escaping.watcher = new EscapeWatcher({
+      snapshot: () => controller.snapshot(),
+      logEscape: (a) =>
+        opened.repositories.interruptions.logSessionEvent({
+          sessionId: a.sessionId,
+          kind: a.kind,
+          occurredAt: a.occurredAt,
+          durationS: a.durationS,
+          // Explicit rather than left to the column default: production code,
+          // not the schema, decides this. focus-enforcement §7 records both
+          // kinds as blocked = false — Tier 1 detects escapes, never blocks
+          // them, and a `true` here would claim enforcement that does not exist.
+          blocked: false,
+        }),
+      push: (kind) => {
+        if (!win.isDestroyed()) pushSessionEvent(win.webContents, kind);
+      },
+      isWindowFocused: () => !win.isDestroyed() && win.isFocused(),
+      now: () => new Date(),
+    });
+    win.on('blur', () => {
+      escaping.watcher?.windowBlurred();
+    });
+    win.on('focus', () => {
+      void escaping.watcher?.windowFocused().catch(escapeFailed('return'));
+    });
+    powerMonitor.on('lock-screen', () => {
+      escaping.watcher?.screenLocked();
+    });
+    powerMonitor.on('unlock-screen', () => {
+      void escaping.watcher?.screenUnlocked().catch(escapeFailed('unlock'));
+    });
+
+    /*
      * FAIL OPEN WHEN THE RENDERER DIES (focus-enforcement §2.3).
      *
      * Without this the window keeps whatever the session imposed — fullscreen,
@@ -901,10 +1073,28 @@ export function start(bindings: AppBindings): void {
       }
 
       const ok = await runSmokeFlow(win);
-      if (!ok) {
-        const html = (await win.webContents.executeJavaScript(
-          'document.documentElement.outerHTML',
-        )) as string;
+      /*
+       * THE DUMP IS GUARDED, AND THE GUARD IS THE DIFFERENCE BETWEEN A FAILURE
+       * AND A HANG.
+       *
+       * The flow's last step destroys the window on purpose (the leave path).
+       * Reaching for `win.webContents` afterwards throws "Object has been
+       * destroyed", and because this whole block sits inside a voided
+       * `app.whenReady().then(...)`, that became an UNHANDLED REJECTION: the
+       * verdict never printed, `app.exit` never ran, and the process sat there
+       * until something killed it.
+       *
+       * So every failure occurring after the leave step reported as a timeout
+       * rather than as a failure — a hang, which is the worst shape a check can
+       * have because it looks like work. Found by probing the P32B debounce
+       * red: the check failed correctly and the run then hung instead of saying
+       * so. This is the same "never settles on a torn-down webContents" trap
+       * `clickNoWait` documents, still live on the failure path.
+       */
+      if (!ok && !win.isDestroyed()) {
+        const html = (await win.webContents
+          .executeJavaScript('document.documentElement.outerHTML')
+          .catch((error: unknown) => `<unavailable: ${String(error)}>`)) as string;
         console.log('=== OUTER HTML ===');
         console.log(html.slice(0, 2000));
       }
