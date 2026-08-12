@@ -1,8 +1,9 @@
 import { join } from 'node:path';
 
 import { SchemaDriftError, type Repositories } from '@nerdyapp/core';
-import { app, BrowserWindow, dialog, ipcMain, powerSaveBlocker, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, powerMonitor, powerSaveBlocker, shell } from 'electron';
 
+import { EscapeWatcher } from './escape-log.js';
 import { ExitController } from './exit-friction.js';
 import { FocusedModeController } from './focused-mode.js';
 import { pushSessionEvent, registerIpc } from './ipc.js';
@@ -745,6 +746,21 @@ export function start(bindings: AppBindings): void {
     // against nothing — and no session can exist before the window either.
     const focused: { mode?: FocusedModeController } = {};
     const exiting: { ctrl?: ExitController } = {};
+    const escaping: { watcher?: EscapeWatcher } = {};
+
+    /**
+     * One place to swallow a rejected escape write, loudly.
+     *
+     * Every escape write is fire-and-forget from an OS event handler, so an
+     * uncaught rejection there is an unhandled rejection — which Node takes the
+     * process down for. Losing a row is a record we regret; losing the process
+     * mid-session is the user's study time.
+     */
+    const escapeFailed =
+      (why: string) =>
+      (error: unknown): void => {
+        console.error(`[nerdyapp] escape log (${why}) failed: ${String(error)}`);
+      };
 
     // Registered BEFORE the window exists, so the renderer cannot invoke a
     // channel that has no handler yet.
@@ -754,7 +770,14 @@ export function start(bindings: AppBindings): void {
       },
       repositories: opened.repositories,
       controller,
-      afterSessionMutation: () => focused.mode?.sync(controller.snapshot()),
+      afterSessionMutation: () => {
+        const snap = controller.snapshot();
+        focused.mode?.sync(snap);
+        // Fire-and-forget: reconciliation must not make a session mutation wait
+        // on a disk write, and E4's end-of-session flush is the only thing it
+        // can produce.
+        void escaping.watcher?.sync(snap).catch(escapeFailed('session change'));
+      },
       exit: {
         resolveExitAttempt: async (stay) => exiting.ctrl?.resolveExitAttempt(stay),
         completeExit: () => exiting.ctrl?.completeExit(),
@@ -841,6 +864,53 @@ export function start(bindings: AppBindings): void {
     });
     win.on('close', (e) => {
       if (exiting.ctrl?.onCloseRequested() === true) e.preventDefault();
+    });
+
+    /*
+     * THE ESCAPE LOG (P32B). The law lives in EscapeWatcher; this is only the
+     * plumbing — which OS signals mean what, and how a completed absence
+     * reaches the database and then the renderer.
+     *
+     * `blur`/`focus` are the window's own events (WM_ACTIVATE underneath) and
+     * `powerMonitor` carries the lock pair. Neither tells this process WHICH
+     * application took over, and nothing here asks: the log records the kind of
+     * event and never the identity (data-model.md §3.6).
+     *
+     * `push` guards on isDestroyed, and that guard is load-bearing:
+     * `webContents.send` on a destroyed window THROWS, and an absence can still
+     * be in flight when completeExit destroys the window out from under it. The
+     * rejection would land in a `focus` handler with nothing to catch it.
+     */
+    escaping.watcher = new EscapeWatcher({
+      snapshot: () => controller.snapshot(),
+      logEscape: (a) =>
+        opened.repositories.interruptions.logSessionEvent({
+          sessionId: a.sessionId,
+          kind: a.kind,
+          occurredAt: a.occurredAt,
+          durationS: a.durationS,
+          // Explicit rather than left to the column default: production code,
+          // not the schema, decides this. focus-enforcement §7 records both
+          // kinds as blocked = false — Tier 1 detects escapes, never blocks
+          // them, and a `true` here would claim enforcement that does not exist.
+          blocked: false,
+        }),
+      push: (kind) => {
+        if (!win.isDestroyed()) pushSessionEvent(win.webContents, kind);
+      },
+      now: () => new Date(),
+    });
+    win.on('blur', () => {
+      escaping.watcher?.windowBlurred();
+    });
+    win.on('focus', () => {
+      void escaping.watcher?.windowFocused().catch(escapeFailed('return'));
+    });
+    powerMonitor.on('lock-screen', () => {
+      escaping.watcher?.screenLocked();
+    });
+    powerMonitor.on('unlock-screen', () => {
+      void escaping.watcher?.screenUnlocked().catch(escapeFailed('unlock'));
     });
 
     /*
