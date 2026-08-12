@@ -2,12 +2,13 @@
 
 > ## ⏩ LATEST (2026-08-12, "P32B — the escape log" session) — READ THIS FIRST
 >
-> **State:** on **`feat/p32b-escape-log`**, clean, pushed. Last commit **`5a60c7e`** (+ docs).
-> **[PR #19](https://github.com/eliminated/nerdv3/pull/19) is OPEN**, awaiting Isaac's
-> squash-merge. **PR #18 (P32A) was already merged** when this session started.
+> **State:** on **`main`**, clean, nothing in flight.
+> **[PR #19](https://github.com/eliminated/nerdv3/pull/19) is MERGED** as **`11f239e`**, branch
+> deleted local and remote. **PR #18 (P32A) was already merged** when this session started.
 > **400 tests (82 app + 200 core + 122 ui).** Smoke is **32 checks**, up from 27.
-> **All eight gates green**, re-run at the end of the session: `test`, `typecheck`, `lint`,
-> `verify:sqlite`, `verify:builds`, both smokes, `verify:crash`.
+> **All eight gates were re-run ON `main` AFTER the squash-merge and all pass** — `test`,
+> `typecheck`, `lint`, `verify:sqlite`, `verify:builds`, both smokes, `verify:crash`. The merge
+> result itself is verified, not merely the branch that fed it.
 >
 > ### ⚠️ AN ENVIRONMENT PRECONDITION THAT COST AN HOUR — record it, do not rediscover it
 >
@@ -74,8 +75,7 @@
 >
 > ### ▶ DO THIS NEXT
 >
-> 1. **Squash-merge [PR #19](https://github.com/eliminated/nerdv3/pull/19)** and delete the branch.
->    All eight gates were run green at the end of the session.
+> 1. **Nothing is owed in code.** P32B is merged and `main` is verified.
 > 2. **Still owed, and unverifiable headlessly:** confirm at the keyboard that Windows actually
 >    delivers `blur`/`focus` and the `powerMonitor` lock pair — the smoke **emits them
 >    synthetically**, because a `show: false` window never holds OS focus. Also worth one look:

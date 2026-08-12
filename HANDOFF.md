@@ -11,10 +11,11 @@
 NerdyApp is an offline-first desktop study timer: you pick a subject, run a session, rate it
 afterwards, and the app keeps an honest record of how focused you actually were. It is being
 rebuilt in **Electron + Vue 3 + TypeScript** (build iteration **V3**); Phases 0–2 are re-implemented,
-merged, and **verified against the real product**. Phase 3 ("Focused mode") is underway: **P32A is
-merged**, and **P32B (the escape log) is complete on
-[PR #19](https://github.com/eliminated/nerdv3/pull/19), all eight gates green, unmerged**.
-**Your first move: get PR #19 merged, then P32C is still gated on decision E1.**
+merged, and **verified against the real product**. Phase 3 ("Focused mode") is underway: **P32A and
+P32B are both merged to `main`**, all eight gates verified green on `main` itself. **There is no
+work in flight.** The next slice, **P32C (`idle_timeout`), is deliberately BLOCKED on decision E1**
+— its threshold `N` must be chosen from real escape data, which P32A/B now produce. Read "Immediate
+next steps" before picking anything up.
 
 ## Grand master plan / vision
 
@@ -47,8 +48,8 @@ The app genuinely runs and does all of this, verified in the built product:
   drifted from frozen schema v1.
 - **Phase 3 Tier 1 (merged):** choosing Focus makes the window fullscreen + always-on-top +
   display-awake, and closing mid-session costs a decision that is logged either way.
-- **The escape log, on PR #19 only:** leaving a focused session is recorded as one `app_switch` row
-  per *completed* switch-away — written on the way back, with its real duration, never naming the
+- **The escape log (merged):** leaving a focused session is recorded as one `app_switch` row per
+  *completed* switch-away — written on the way back, with its real duration, never naming the
   application — plus `device_locked` for the lock/unlock pair. Coming back raises a
   one-interaction prompt, and main's writes refresh the renderer through the existing doorbell.
 
@@ -79,15 +80,21 @@ green.
 
 ## Immediate next steps — start here
 
-1. **Get [PR #19](https://github.com/eliminated/nerdv3/pull/19) merged** — all eight gates were
-   run green at the end of the P32B session — then `git checkout main && git pull` and delete
-   `feat/p32b-escape-log`. Merging is usually permission-blocked for the agent — ask Isaac rather
-   than working around it.
-2. **Two things owed at the keyboard**, neither provable headlessly: confirm Windows actually
-   delivers `blur`/`focus` and the `powerMonitor` lock pair (the smoke **emits them
-   synthetically**, because a `show: false` window never holds OS focus); and check whether the
-   fullscreen transition at focused-session start emits a `blur` of its own, which would write a
-   phantom `app_switch` row and pop the return prompt the moment a focused session begins.
+**`main` is clean and fully verified — nothing is in flight.** Two things are owed before P32C, and
+both need a human; neither is code.
+
+1. **Confirm the escape log works against real Windows, at the keyboard.** The smoke **emits
+   `blur`/`focus` and the `powerMonitor` lock pair synthetically**, because a `show: false` window
+   never holds OS focus — so the wiring, the write and the render are all proven, but *that Windows
+   delivers those events at all* is not. Run a real focused session, alt-tab away for a few
+   seconds, come back, lock and unlock the screen, then end and open the row in Stats. Expect one
+   `Switched away`, one `Screen locked`, and the return prompt on the alt-tab only.
+2. **Check one suspected defect the review could not verify:** whether the fullscreen transition at
+   focused-session *start* emits a `blur` of its own. If it does, every focused session opens with
+   a phantom `app_switch` row and a "You stepped away" prompt. Starting a focused session and
+   watching for an immediate prompt settles it in seconds.
+3. **Then P32C — `idle_timeout`** — but only once (1) has produced real data. `N` comes from that
+   distribution alongside D2; guessing it poisons the dataset the decision needs.
 
 ## Future plans / roadmap
 
@@ -117,7 +124,9 @@ green.
 
 ## Open questions & blockers
 
-- **No technical blockers.** PR #18 is green and ready.
+- **No technical blockers, and nothing in flight.** `main` carries P32A and P32B with all eight
+  gates verified green on `main` itself.
+- **P32C is blocked on real data, deliberately** (decision E1). Not on code.
 - A stray empty `package-lock.json` sits **untracked at the repo root** — delete it by hand
   (deletion has been permission-blocked for the agent). It is exactly the kind of file a
   `git add -A` would sweep in.
