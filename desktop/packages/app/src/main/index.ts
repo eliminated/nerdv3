@@ -318,6 +318,15 @@ async function runSmokeFlow(win: BrowserWindow): Promise<boolean> {
   // 'enter-full-screen' event fires a frame or two later, and always-on-top
   // reads false during the transition). The window flags are the truth, so we
   // wait for them to settle rather than assert on a frame mid-transition.
+  //
+  // ⚠️ ENVIRONMENT PRECONDITION, learned the hard way in P32B: close any
+  // EXCLUSIVE-FULLSCREEN application before running this. Windows refuses
+  // WS_EX_TOPMOST to other windows while one holds the foreground, so
+  // `isAlwaysOnTop()` reads false however correct the code is, and this check
+  // plus `verify:crash`'s `=== CRASH ARM RESTRICTED ===` both fail together
+  // with everything else green. That combination means "check the desktop",
+  // not "the restriction broke" — it was reproduced on an unmodified `main`
+  // while a fullscreen game was running, having passed minutes earlier.
   const restricted = await until(() => win.isFullScreen() && win.isAlwaysOnTop());
   check(
     'the focused window is fullscreen and topmost',
@@ -384,10 +393,29 @@ async function runSmokeFlow(win: BrowserWindow): Promise<boolean> {
   win.emit('focus');
   await settle();
 
-  // The lock pair, the second kind. No prompt for this one (decision F2).
+  /*
+   * The lock pair, the second kind. No prompt for this one (decision F2).
+   *
+   * The trailing `focus` is REQUIRED here and models what Windows does. When
+   * `unlock-screen` wins the race against `focus`, the watcher re-arms if the
+   * window is not yet in the foreground — otherwise a user who unlocks straight
+   * into another application is never recorded again. In the product the focus
+   * lands microseconds later and the debounce discards that re-armed absence;
+   * in the smoke the window is `show: false` and so reports unfocused forever,
+   * which left the re-armed absence open until the session end flushed it as a
+   * second, spurious `app_switch`. Emitting the focus immediately reproduces
+   * the real ordering rather than papering over the assertion.
+   */
   powerMonitor.emit('lock-screen');
   await wait(1300);
   powerMonitor.emit('unlock-screen');
+  // AFTER the unlock handler has settled, not synchronously with it. The
+  // re-arm happens once `screenUnlocked`'s write resolves, so a focus emitted
+  // in the same tick lands BEFORE the absence it is supposed to close and
+  // no-ops — which is the inverse of the real ordering, where the OS focus
+  // arrives on a later turn of the loop.
+  await settle();
+  win.emit('focus');
   await settle();
 
   /*
@@ -838,7 +866,20 @@ export function start(bindings: AppBindings): void {
         resolveExitAttempt: async (stay) => exiting.ctrl?.resolveExitAttempt(stay),
         completeExit: () => exiting.ctrl?.completeExit(),
         // Hard-coded, verified on this build in the R1 spike. Not a parameter.
-        openDndSettings: () => void shell.openExternal('ms-settings:quiethours'),
+        openDndSettings: () => {
+          /*
+           * THE APP IS SENDING THEM THERE, so the blur that follows is not an
+           * escape. Without this, the one button the focused UI puts in front
+           * of the user — "Open Windows settings", the DND advice R1 left us
+           * with — foregrounds Settings, writes an `app_switch` row, and raises
+           * "You stepped away" over the fullscreen window. Every focused
+           * session in which someone follows the app's own advice would carry a
+           * false escape, in a log that is append-only and is the dataset
+           * decision E1's `N` must be chosen from.
+           */
+          escaping.watcher?.expectOwnForegroundChange();
+          void shell.openExternal('ms-settings:quiethours');
+        },
       },
       backup:
         opened.backupTo === undefined
@@ -847,6 +888,10 @@ export function start(bindings: AppBindings): void {
               const backupTo = opened.backupTo;
               if (backupTo === undefined) return null;
               const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+              // Same reason as openDndSettings: a parentless native save dialog
+              // takes the foreground for as long as it is open, and the app
+               // opened it. That is not the user walking away.
+              escaping.watcher?.expectOwnForegroundChange();
               const { canceled, filePath } = await dialog.showSaveDialog({
                 title: 'Back up the NerdyApp database',
                 defaultPath: `nerdyapp-backup-${stamp}.db`,
@@ -954,6 +999,7 @@ export function start(bindings: AppBindings): void {
       push: (kind) => {
         if (!win.isDestroyed()) pushSessionEvent(win.webContents, kind);
       },
+      isWindowFocused: () => !win.isDestroyed() && win.isFocused(),
       now: () => new Date(),
     });
     win.on('blur', () => {

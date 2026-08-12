@@ -48,12 +48,24 @@ interface Harness {
   setSession: (s: ActiveSessionSnapshot | null) => void;
   advance: (ms: number) => void;
   failWrites: () => void;
+  /**
+   * Lets writes succeed again.
+   *
+   * Load-bearing, not convenience: without it the failure test could not fail.
+   * A one-way `failWrites` means every later absence rejects too, so a watcher
+   * left permanently wedged by a rejected write is indistinguishable from a
+   * healthy one — an independent review proved the wedge mutation passed.
+   */
+  healWrites: () => void;
+  /** The window's foreground state, which the watcher reads rather than infers. */
+  setFocused: (on: boolean) => void;
 }
 
 function harness(initial: ActiveSessionSnapshot | null = snap()): Harness {
   let session = initial;
   let clock = T0;
   let writesFail = false;
+  let focused = true;
   const events: string[] = [];
   const deps: EscapeDeps = {
     snapshot: () => session,
@@ -63,6 +75,7 @@ function harness(initial: ActiveSessionSnapshot | null = snap()): Harness {
       return Promise.resolve();
     },
     push: (kind) => events.push(`push:${kind}`),
+    isWindowFocused: () => focused,
     now: () => new Date(clock),
   };
   return {
@@ -76,6 +89,12 @@ function harness(initial: ActiveSessionSnapshot | null = snap()): Harness {
     },
     failWrites: () => {
       writesFail = true;
+    },
+    healWrites: () => {
+      writesFail = false;
+    },
+    setFocused: (on) => {
+      focused = on;
     },
   };
 }
@@ -187,13 +206,120 @@ test('locking the screen writes ONE row, not one per signal', async () => {
   h.watcher.screenLocked();
   h.advance(29_500);
 
-  // The focus that comes back with the unlock must NOT close it early…
-  await h.watcher.windowFocused();
-  expect(h.events, 'the unlock owns this absence').toEqual([]);
-
   await h.watcher.screenUnlocked();
-  // …and the duration runs from the BLUR, which is when the user actually left.
+  // The duration runs from the BLUR, which is when the user actually left.
   expect(h.events).toEqual(['write:device_locked:sess-1:30', 'push:device_locked']);
+
+  // And the focus that arrives with the unlock adds nothing.
+  await h.watcher.windowFocused();
+  expect(h.events).toHaveLength(2);
+});
+
+test('whichever return signal lands FIRST closes the absence, and the kind survives', async () => {
+  /*
+   * Windows does not promise whether `focus` or `unlock-screen` arrives first.
+   * The earlier rule — each kind closed only by its own signal — swallowed a
+   * real escape when the focus won the race: the absence stayed open, so the
+   * alt-tab that followed found `begin` refusing, and five minutes away
+   * produced no row at all.
+   *
+   * Fails if `windowFocused` goes back to ignoring a `device_locked` absence,
+   * and fails differently if closing on focus relabels the row `app_switch` —
+   * the kind is decided by how an absence STARTED, never by how it ended.
+   */
+  const h = harness();
+  h.watcher.screenLocked();
+  h.advance(600_000);
+
+  await h.watcher.windowFocused();
+  expect(h.events).toEqual(['write:device_locked:sess-1:600', 'push:device_locked']);
+
+  // The late unlock finds nothing to do…
+  await h.watcher.screenUnlocked();
+  expect(h.events).toHaveLength(2);
+
+  // …and the watcher is re-armed, so the next escape IS recorded.
+  h.watcher.windowBlurred();
+  h.advance(300_000);
+  await h.watcher.windowFocused();
+  expect(h.events).toEqual([
+    'write:device_locked:sess-1:600',
+    'push:device_locked',
+    'write:app_switch:sess-1:300',
+    'push:app_switch',
+  ]);
+});
+
+test('a lock with no unlock does not wedge the watcher for the rest of the session', async () => {
+  // Fast user switching, a screensaver, a missed event on resume from sleep:
+  // `lock-screen` can arrive with no `unlock-screen` behind it. Fails if only
+  // the unlock can close a device_locked absence — every later escape in the
+  // session would be swallowed by `begin`, silently, with nothing on screen to
+  // say the log had stopped recording.
+  const h = harness();
+  h.watcher.screenLocked();
+  h.advance(120_000);
+  await h.watcher.windowFocused();
+
+  h.watcher.windowBlurred();
+  h.advance(60_000);
+  await h.watcher.windowFocused();
+  expect(h.events.filter((e) => e.startsWith('write:'))).toEqual([
+    'write:device_locked:sess-1:120',
+    'write:app_switch:sess-1:60',
+  ]);
+});
+
+test('unlocking into ANOTHER application keeps recording the absence', async () => {
+  /*
+   * The machine arms on a `blur`, and a window that never regained focus will
+   * never fire another one. So if the unlock lands while the window is still in
+   * the background, there is no edge left to start the next absence on: the
+   * user unlocks, goes straight to something else, stays there twenty minutes,
+   * and the log records the lock and then nothing.
+   *
+   * Fails if `screenUnlocked` stops reading the window's actual foreground
+   * state — which is the one place in this module where an edge is not enough.
+   */
+  const h = harness();
+  h.watcher.screenLocked();
+  h.advance(60_000);
+  h.setFocused(false); // unlocked into something that is not this app
+  await h.watcher.screenUnlocked();
+  expect(h.events).toEqual(['write:device_locked:sess-1:60', 'push:device_locked']);
+
+  // The fresh absence started at the unlock, not at the lock.
+  h.advance(1_200_000);
+  h.setFocused(true);
+  await h.watcher.windowFocused();
+  expect(h.events.slice(2)).toEqual(['write:app_switch:sess-1:1200', 'push:app_switch']);
+});
+
+test('the app taking the foreground itself is not an escape', async () => {
+  /*
+   * The DND deep link and the backup save dialog both put another window in
+   * front of this one, from buttons the app shows DURING a focused session.
+   * Logging those would record an escape every time the user followed the
+   * app's own advice — systematically, in an append-only log that is the
+   * dataset decision E1's `N` must be chosen from.
+   *
+   * Fails if the mute is dropped, and fails the other way if it latches: the
+   * second, genuine switch-away below must still be recorded.
+   */
+  const h = harness();
+  h.watcher.expectOwnForegroundChange();
+  h.watcher.windowBlurred();
+  h.advance(45_000);
+  await h.watcher.windowFocused();
+  expect(h.events, 'the app sent them there').toEqual([]);
+
+  h.watcher.windowBlurred();
+  h.advance(45_000);
+  await h.watcher.windowFocused();
+  expect(h.events, 'the mute covers exactly one departure').toEqual([
+    'write:app_switch:sess-1:45',
+    'push:app_switch',
+  ]);
 });
 
 test('a session that ends while the user is away still gets its row (E4)', async () => {
@@ -282,6 +408,13 @@ test('a failed write rings no doorbell and does not wedge the watcher', async ()
    * Fails if `away` is cleared AFTER the await — one rejected write would leave
    * the watcher permanently "away", so every later escape in that session, and
    * every session after it, would go unrecorded with nothing on screen to say so.
+   *
+   * ⚠️ THE HEAL IS WHAT MAKES THIS FALSIFIABLE. The first version kept writes
+   * failing forever, so both halves rejected either way and `events` stayed
+   * empty either way — an independent review demonstrated that the wedge
+   * mutation passed it. The wedge is only visible once a LATER write can
+   * succeed, and only if its duration proves it belongs to a FRESH absence
+   * rather than the stuck one.
    */
   const h = harness();
   h.failWrites();
@@ -290,10 +423,14 @@ test('a failed write rings no doorbell and does not wedge the watcher', async ()
   await expect(h.watcher.windowFocused()).rejects.toThrow('disk full');
   expect(h.events, 'no doorbell for a row that does not exist').toEqual([]);
 
-  // The watcher is not stuck: the next absence is attempted normally.
+  // The disk recovers. The next absence must be a NEW one: 8 seconds, measured
+  // from this blur — a wedged watcher would still be holding the first, and
+  // would report 13.
+  h.healWrites();
   h.watcher.windowBlurred();
-  h.advance(5_000);
-  await expect(h.watcher.windowFocused()).rejects.toThrow('disk full');
+  h.advance(8_000);
+  await h.watcher.windowFocused();
+  expect(h.events).toEqual(['write:app_switch:sess-1:8', 'push:app_switch']);
 });
 
 test('an absurdly long absence is capped, not dropped', async () => {
@@ -308,16 +445,23 @@ test('an absurdly long absence is capped, not dropped', async () => {
   expect(h.events).toEqual(['write:app_switch:sess-1:86400', 'push:app_switch']);
 });
 
-test('a backwards clock cannot produce a negative duration', async () => {
-  // The wall clock is not monotonic — an NTP correction mid-absence would
-  // otherwise store a negative, which no CHECK constraint would catch. Same
-  // reason `pauseSpanSeconds` clamps. Fails if the clamp is dropped: the write
-  // is refused by rules.ts and the row is lost.
+test('a backwards clock writes nothing rather than a negative duration', async () => {
+  /*
+   * The wall clock is not monotonic: an NTP correction mid-absence yields a
+   * negative span, which no CHECK constraint would catch.
+   *
+   * ⚠️ WHAT REJECTS IT IS THE FLOOR, NOT THE CLAMP — recorded because the
+   * previous version of this test claimed otherwise. `ms < MIN_AWAY_MS` returns
+   * for anything under a second, negatives included, so `Math.max(0, …)` in
+   * `write` is unreachable and deleting it leaves this green. A review probed
+   * exactly that. The clamp is kept for the day D2 lowers the floor; this test
+   * pins only the outcome, which is that no row is written.
+   */
   const h = harness();
   h.watcher.windowBlurred();
   h.advance(-60_000);
   await h.watcher.windowFocused();
-  expect(h.events, 'below the floor once clamped to zero').toEqual([]);
+  expect(h.events).toEqual([]);
 });
 
 test("the kinds this module can write are inside core's closed vocabulary", () => {
@@ -339,9 +483,21 @@ test('the module keeps no state outside itself: no fs, no electron, no core runt
     fileURLToPath(new URL('../src/main/escape-log.ts', import.meta.url)),
     'utf8',
   );
-  const imports = [...source.matchAll(/from\s+['"]([^'"]+)['"]/g)].map((m) => m[1]);
-  expect(imports.filter((s) => s?.startsWith('node:'))).toEqual([]);
-  expect(imports.filter((s) => s === 'electron')).toEqual([]);
+  /*
+   * The pattern is borrowed verbatim from `import-isolation.test.ts`, and the
+   * reason is recorded there: a `from`-only pattern sees neither the bare
+   * side-effect form (`import 'electron'`) nor the DYNAMIC one
+   * (`await import('node:fs')`), and a dynamic import behind a condition
+   * "walked past every assertion in this file" the last time this guard was
+   * written the weak way. A review found this copy had regressed to the weak
+   * pattern; matching `electron` as a PREFIX rather than by equality closes the
+   * `electron/main` and `electron/common` subpaths too.
+   */
+  const imports = [
+    ...source.matchAll(/(?:from|import|require)\s*\(?\s*['"]([^'"]+)['"]/g),
+  ].map((m) => m[1] ?? '');
+  expect(imports.filter((s) => s.startsWith('node:'))).toEqual([]);
+  expect(imports.filter((s) => s === 'electron' || s.startsWith('electron/'))).toEqual([]);
   // Type-only imports from core are fine (the snapshot type); runtime ones are not.
   const coreRuntime = [...source.matchAll(/^import\s+(?!type)[^;]*from\s+['"]@nerdyapp\/core/gm)];
   expect(coreRuntime).toEqual([]);
